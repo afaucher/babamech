@@ -178,6 +178,7 @@ func update_pose(delta: float) -> void:
 	sync_chassis()
 	if model.is_hover():
 		hover_pose.update(delta, _body, model)   # no gait, no IK: the hover chassis poses from its motion
+		_feed_pilot(delta, _body.up(), _body.velocity, _body.grounded(), _body.running and _body.ground_speed() > 1.0, false)
 		return
 	var up := _body.up()
 	var vel := _body.velocity
@@ -265,23 +266,29 @@ func update_pose(delta: float) -> void:
 		legs.append({"hip": hip, "knee": r["knee"], "ankle": r["ankle"], "foot": r["foot"], "foot_dir": dirs_l[i]})
 	reached_fraction = float(reached) / 2.0
 	model.set_external_pose(legs, offset, rot, leg_yaw)
-	# The pilot's head: motion in the hull's frame (model units), turning (+ = left), landings, effort, foot plants.
-	if model.pilot != null:
-		var hull := _body.global_basis.orthonormalized()
-		var facing := _body.forward() - up * _body.forward().dot(up)
-		var yaw_rate := 0.0
-		if delta > 0.0 and _pilot_facing.length_squared() > 1e-6 and facing.length_squared() > 1e-6:
-			yaw_rate = _pilot_facing.signed_angle_to(facing, up) / delta
-		_pilot_facing = facing
-		var footfall := false
-		for i in mini(gait.feet.size(), 2):
-			var last: Dictionary = gait.feet[i].get("last", {})
-			if not is_same(last, _pilot_steps[i]) and str(last.get("kind", "")) == "stride":
-				footfall = true
-			_pilot_steps[i] = last
-		model.pilot.idle_always = false
-		model.pilot.feed(delta, {"vel": hull.inverse() * vel / mech_scale, "yaw_rate": yaw_rate, "grounded": on_floor,
-			"effort": (_body.running and flat.length() > 1.0) or _body._climbing, "footfall": footfall})
+	var footfall := false
+	for i in mini(gait.feet.size(), 2):
+		var last: Dictionary = gait.feet[i].get("last", {})
+		if not is_same(last, _pilot_steps[i]) and str(last.get("kind", "")) == "stride":
+			footfall = true
+		_pilot_steps[i] = last
+	_feed_pilot(delta, up, vel, on_floor, (_body.running and flat.length() > 1.0) or _body._climbing, footfall)
+
+
+## The pilot's head: motion in the hull's frame (model units), turning (+ = left), landings, effort, foot plants (the
+## walkers' gait; a hover chassis has none: no footfalls, its landings and turns still move the head).
+func _feed_pilot(delta: float, up: Vector3, vel: Vector3, on_floor: bool, effort: bool, footfall: bool) -> void:
+	if model.pilot == null:
+		return
+	var hull := _body.global_basis.orthonormalized()
+	var facing := _body.forward() - up * _body.forward().dot(up)
+	var yaw_rate := 0.0
+	if delta > 0.0 and _pilot_facing.length_squared() > 1e-6 and facing.length_squared() > 1e-6:
+		yaw_rate = _pilot_facing.signed_angle_to(facing, up) / delta
+	_pilot_facing = facing
+	model.pilot.idle_always = false
+	model.pilot.feed(delta, {"vel": hull.inverse() * vel / mech_scale, "yaw_rate": yaw_rate, "grounded": on_floor,
+		"effort": effort, "footfall": footfall})
 
 
 ## Ease leg_yaw toward the travel direction (see the header); returns the travel direction in body space (unit,

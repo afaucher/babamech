@@ -36,8 +36,14 @@ extends TestCase
 ## Re-pinned 2026-11-27 (40 m spine plan, Missions' SectionPlan: every block beside the spine moves, road / tram door
 ## gates, ramp slope runs; CityPlan ramps on the run): the default forms fall differently on the moved plan (1/0 now has
 ## 4 form shapes, 4/1 none). Was 1/0 [1491, 4017364927] (off and live), 4/1 [2242, 1356518764] / live [2287, 2000460101].
-const GOLDEN_COLLISION := {"1/0": [1505, 1333652606], "4/1": [2198, 985987444]}
-const GOLDEN_LIVE := {"1/0": [1509, 4117062219], "4/1": [2198, 985987444]}
+## Re-pinned 2026-11-28 (visible ramp guards R2.30a, on HEAD b811cdc + that change alone): end pylons 6.8 m (were 6.5 m
+## invisible posts), the mouth guard's end at exactly CityStreets.MOUTH_DROP (was stepped 0.25 m); same shape counts, plan
+## checksums unchanged. Was 1/0 [1505, 1333652606] / live [1509, 4117062219], 4/1 [2198, 985987444] (off and live).
+## Re-pinned 2026-11-28 (building gaps R2.30c, on top of the ramp guards' values above, both causes in this tree): lots and
+## tiers grown to close 3 - 5 m gaps between buildings (plan checksums move). Was 1/0 [1505, 2687269734] / live [1509,
+## 722119802], 4/1 [2198, 853618344] (off and live).
+const GOLDEN_COLLISION := {"1/0": [1502, 4109064320], "4/1": [2198, 1387052408]}
+const GOLDEN_LIVE := {"1/0": [1506, 2696217570], "4/1": [2198, 1387052408]}
 const FORMS_OFF := {"f_lane": 0.0, "f_pedestrian": 0.0, "f_none": 0.0}
 const FARM_TRIS_PER_M := 32.0      ## budget: lit + light-bar triangles per metre of farm wall (target ~30)
 
@@ -54,10 +60,12 @@ func setup() -> void:
 
 ## Re-captured 2026-11-23 (city variety: alleys + stand-alone road forms on by default). Was 209989488eaa0e52 /
 ## e4ec580da1956459 / props 7e78d4e1e3db1a61 (still the values with alleys 0, road_variety 0).
+## Re-captured 2026-11-28 (building gaps R2.30c, CityPlan._close_gaps: no gap between two buildings in [3, 5) m; with
+## gap_close 0 the plan is the one before). Was bd1d848c575e85df / 3eb0728c9b4cffa2 / props f321076ebd6e98f1.
 func _goldens() -> void:
-	eq(CityPlan.make({"seed": 1}).checksum(), "bd1d848c575e85df", "the seed 1 plan checksum (golden)")
-	eq(CityPlan.make({"seed": 1, "walls": 1.0}).checksum(), "3eb0728c9b4cffa2", "the seed 1 walled plan checksum (golden)")
-	eq(CityPropLayout.checksum(CityPropLayout.layout(CityPlan.make({"seed": 1}))), "f321076ebd6e98f1", "the seed 1 props layout (golden)")
+	eq(CityPlan.make({"seed": 1}).checksum(), "2c6655a3f2bcd061", "the seed 1 plan checksum (golden)")
+	eq(CityPlan.make({"seed": 1, "walls": 1.0}).checksum(), "b3ded322dcb045d0", "the seed 1 walled plan checksum (golden)")
+	eq(CityPropLayout.checksum(CityPropLayout.layout(CityPlan.make({"seed": 1}))), "59ad21c4d7ce5532", "the seed 1 props layout (golden)")
 
 
 ## Every section window with a backdrop is a farm with none; nothing else changes kind.

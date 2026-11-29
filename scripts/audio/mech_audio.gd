@@ -97,7 +97,7 @@ func step(delta: float) -> void:
 ## lift-off is still polled from each foot's `stepping` flag.
 func _step_gait(a: AudioDirector) -> void:
 	_bind_gait()
-	if _rig == null or _rig.gait == null:
+	if _rig == null or _rig.gait == null or _body.hover_mode:   # a hover chassis has no gait: no footfalls, no step servos
 		_step_queue.clear()
 		return
 	var speed_k := clampf(_body.ground_speed() / maxf(_body.run_speed, 1.0), 0.0, 1.0)
@@ -189,6 +189,9 @@ func _step_turn_servo(a: AudioDirector, delta: float) -> void:
 
 
 func _step_thrusters(a: AudioDirector) -> void:
+	if _body.hover_mode:
+		_step_fans(a)
+		return
 	var thrusting := _body.thrusting
 	var emerg := _body.emergency
 	var bus := AudioDirector.BUS_SFX_PLAYER if _local() else AudioDirector.BUS_SFX_WORLD
@@ -210,6 +213,22 @@ func _step_thrusters(a: AudioDirector) -> void:
 		a.start_loop(tag, "mech.thrust.loop", true, _body.global_position, db, pitch, bus, prof)
 	elif a.has_loop(tag):
 		a.stop_loop(tag)
+
+
+## A hover chassis (the Wasp) has no thrusters: its lift fans hum while they fly (can_fly and not landed), from the
+## turbine hum cue (no new asset), louder and higher with speed and climb. In the thruster loop's slot (the same tag: one
+## managed loop per mech, as the walkers' jets).
+func _step_fans(a: AudioDirector) -> void:
+	var tag := _thrust_tag()
+	if not _body.can_fly() or _body.grounded():
+		if a.has_loop(tag):
+			a.stop_loop(tag)
+		return
+	var bus := AudioDirector.BUS_SFX_PLAYER if _local() else AudioDirector.BUS_SFX_WORLD
+	var prof := "local_mech" if _local() else "foley"
+	var v := _body.velocity.length()
+	var k := clampf(v / maxf(_body.run_speed, 1.0), 0.0, 1.0)
+	a.start_loop(tag, "mech.heat.loop", true, _body.global_position, lerpf(-20.0, -9.0, k), lerpf(0.55, 0.8, k), bus, prof)
 
 
 func _step_landing(a: AudioDirector) -> void:
@@ -291,7 +310,7 @@ func _on_rebooted() -> void:
 ## and landings of a heavier mech play lower and a little louder from the same sounds (no new assets).
 func heft() -> float:
 	var id := _body.chassis_id if _body != null else "strider"
-	return float(MechCatalog.chassis(id)["base_weight"]) / float(MechCatalog.CHASSIS["strider"]["base_weight"])
+	return float(MechCatalog.entry(id)["base_weight"]) / float(MechCatalog.CHASSIS["strider"]["base_weight"])   # the Wasp 0.63
 
 
 ## Pitch factor for footfalls / landings: 1 / sqrt(heft) (the Strider 1.0, the Bulwark 0.83).

@@ -13,7 +13,9 @@ extends TestCase
 ## their end faces leaned PARAPET_GUARD * slope (0.4 m at a 9 deg foot) out past the ramp's drawn end; a capsule walking
 ## into that invisible overhanging corner sank into it (Godot's capsule-vs-box contacts at a corner whose top is within
 ## the capsule's straight side) and every move_and_slide was then blocked. The 1.3 m end blocks did the same once the
-## overhang was gone. Fixed: parapet prisms end square to the deck, flush with the drawn end; end blocks END_GUARD tall.
+## overhang was gone. Fixed: parapet prisms end square to the deck, flush with the drawn end; end blocks 6.5 m tall
+## (invisible above 1.3 m until R2.30a, 2026-11-28: now drawn end pylons CityStreets.END_H 6.8 m, still one box; a
+## rounded box and a sloped cap were tried and pinned here).
 
 const SEEDS := [9, 1, 2, 4, 6]
 const GRID: Array[float] = [-3.0, -1.5, 0.0, 1.5, 3.0]   ## m from the corner, across (+ = outside the lane) and along (+ = past the end)

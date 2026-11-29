@@ -94,7 +94,9 @@ var turn_input := 0.0                ## -1 left .. +1 right
 var running := false
 var thrust_input := false
 var climb_input := 0.0               ## hover: -1 descend .. +1 climb (Ctrl / Space); bipeds ignore it (they thrust)
-var fans_alive := 2                  ## hover: working lift fans (2 = all; step 2's fan damage drives it). working_fans()
+var fans_alive := 2                  ## hover: working lift fans (2 = all). PlayerTarget writes it from the fan components
+                                     ## (leg_l / leg_r on the wire) every tick; working_fans()
+var downed := false                  ## hover: the pilot is downed (PlayerTarget.disabled, written by it): the fans stop
 
 var heat := 0.0                      ## 0..heat_cap
 var shutdown := false                ## overheated: no control until rebooted
@@ -119,6 +121,7 @@ var _wedge_nudge := 0.0              ## m nudged free in this wedge episode
 var _burn_throttle := 1.0            ## share of thrust_accel the automatic burn uses this step (heat scales with it)
 var _probe: SphereShape3D            ## the landing probe: the capsule's bottom (radius x PROBE_SHRINK); null = a ray
 var _landed := true                  ## hover: on its legs (grounded()); a hover body starts landed
+var _settle := false                 ## hover: placed landed (set_landed(true)): the next landed step drops it up to SETTLE_DROP onto the floor
 var _hold := 0.0                     ## hover: the height (m) it holds above the surface under it
 var _hold_free := true               ## hover: the hold is not set (climbing, falling, no surface in range): take it anew
 var _stuck_t := 0.0                  ## s pushing without moving, not into a plain wall (_stuck_guard)
@@ -152,6 +155,7 @@ const NUDGE_DIST := 0.6              ## m per stuck nudge
 const NUDGE_MIN_SHARE := 0.5         ## a nudge direction counts when the capsule moves at least this share of it
 ## Hover branch.
 const HOVER_FANS := 2               ## lift fans of a hover chassis (can_fly needs them all)
+const ZONE_ALT := 8.0                ## m: a hover body counts in an objective zone / at a depot within this of the ground (a Strider's height)
 const HOVER_PROBE := 400.0           ## m: how far down the surface under a hover body is looked for (beyond: hold height)
 const HOVER_LOOK_UP := 40.0          ## m above the feet the look-ahead sweeps from (capped under the deck above)
 const HEADROOM_MAX := 500.0          ## m: headroom() in the open
@@ -164,6 +168,7 @@ const LAND_EASE := 5.0               ## m: descending, the speed eases down belo
 const LAND_SLOW := 0.25              ## ... to this share of climb_rate at the touchdown (about 2 m/s)
 const LANDED_SNAP := 0.5             ## m: floor snap while landed (0 in flight, so a scraped ramp never holds it)
 const LANDED_PRESS := 1.0            ## m/s: the press into the floor that keeps a landed body on it
+const SETTLE_DROP := 6.0             ## m: a placement (spawn, respawn, redeploy) set landed this far above a floor settles onto it
 
 
 func net_fields() -> Dictionary:
@@ -182,13 +187,13 @@ func net_fields() -> Dictionary:
 		"owner_peer": Net.SPAWN, "puppet": Net.SPAWN,
 		"_climbing": Net.PRIVATE, "_reboot_t": Net.PRIVATE, "_was_grounded": Net.PRIVATE, "_fall_speed": Net.PRIVATE,
 		"_wedge_t": Net.PRIVATE, "_wedge_nudge": Net.PRIVATE, "_burn_throttle": Net.PRIVATE, "_probe": Net.LOCAL,
-		# Hover: tunables fixed at spawn (apply_chassis); climb_input is input like move_input. fans_alive is the owner's
-		# for now (step 2 drives it from the fan components, which the snapshot carries in the leg slots: a puppet will
-		# derive it from them). The landed state reaches puppets as `grounded` (the snapshot's grounded flag).
+		# Hover: tunables fixed at spawn (apply_chassis); climb_input is input like move_input. fans_alive / downed are
+		# derived by the bound PlayerTarget from its component HP / disabled flag (the snapshot carries both: the fans in
+		# the leg slots), so a puppet's target derives the same. The landed state reaches puppets as `grounded`.
 		"hover_mode": Net.SPAWN, "climb_rate": Net.SPAWN, "climb_accel": Net.SPAWN, "hover_drag": Net.SPAWN,
 		"hover_brake": Net.SPAWN, "hover_height": Net.SPAWN, "hover_ahead": Net.SPAWN, "landed_cooling": Net.SPAWN,
-		"climb_input": Net.PRIVATE, "fans_alive": Net.PRIVATE,
-		"_landed": Net.PRIVATE, "_hold": Net.PRIVATE, "_hold_free": Net.PRIVATE,
+		"climb_input": Net.PRIVATE, "fans_alive": Net.PRIVATE, "downed": Net.PRIVATE,
+		"_landed": Net.PRIVATE, "_settle": Net.LOCAL, "_hold": Net.PRIVATE, "_hold_free": Net.PRIVATE,
 		"_stuck_t": Net.PRIVATE, "_stuck_tries": Net.PRIVATE, "unstuck_count": Net.PRIVATE, "_stuck_normals": Net.PRIVATE,
 	}
 
@@ -704,10 +709,11 @@ func _step_up(u: Vector3, want: Vector3, delta: float) -> bool:
 
 # --- Hover branch (hover_mode: the Wasp; see the header) ---------------------------------------------------------
 
-## Hover hook: the fans can hold it up (a hover chassis, all its fans working, not shut down). Always false on a biped.
-## (Downed, PlayerTarget.disabled, joins this in step 2: a dead fan downs it, docs/design/wasp-hover.md.)
+## Hover hook: the fans can hold it up (a hover chassis, all its fans working, not shut down, not downed). Always false
+## on a biped. A dead fan downs the mech (PlayerTarget: the fans are core components, docs/design/wasp-hover.md), so a
+## downed or shut-down Wasp drops onto its legs where it is and stays landed until revived / rebooted.
 func can_fly() -> bool:
-	return hover_mode and not shutdown and working_fans() == HOVER_FANS
+	return hover_mode and not shutdown and not downed and working_fans() == HOVER_FANS
 
 
 ## Hover hook: working lift fans, 0..2 (0 on a biped).
@@ -720,6 +726,15 @@ func working_fans() -> int:
 ## query: works on puppets.
 func altitude() -> float:
 	return _drop(global_position, HOVER_PROBE)
+
+
+## Objective zones and depots count a mech only inside the zone's height (docs/design/wasp-hover.md section 5: a Wasp has to
+## come down into them): every walker always; a hover body on its legs or within ZONE_ALT m of the surface under it (its
+## 3 m hold counts, one cruising over the rooftops does not). A physics query: works on puppets (the host decides).
+func in_zone_height() -> bool:
+	if not hover_mode or grounded():
+		return true
+	return altitude() <= ZONE_ALT
 
 
 ## Hook (every chassis): metres of free air above the capsule's top, up to the slab of the deck above or the roof of an
@@ -808,6 +823,7 @@ func set_landed(on: bool) -> void:
 	if not hover_mode:
 		return
 	_landed = on
+	_settle = on   # a spawn / redeploy point may stand above the floor (the entry bay's slots: ~2.6 m): settle onto it
 	_was_grounded = on
 	_hold_free = true
 
@@ -844,9 +860,11 @@ func _step_hover(delta: float) -> void:
 		velocity = -u * LANDED_PRESS
 		move_and_slide()
 		velocity = Vector3.ZERO
+		var reach := SETTLE_DROP if _settle else LANDED_SNAP
+		_settle = false
 		if not is_on_floor():
-			var gap := _drop(global_position, LANDED_SNAP)
-			if gap < LANDED_SNAP:
+			var gap := _drop(global_position, reach)
+			if gap < reach:
 				move_and_collide(-u * (gap + 0.02))   # set down just above the floor (a placement, a small step): settle on it
 			else:
 				_landed = false   # the floor went away: it flies on (or falls)

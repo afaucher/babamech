@@ -88,10 +88,12 @@ func setup() -> void:
 
 ## Re-captured 2026-11-23 (city variety: alleys + stand-alone road forms on by default). Was 209989488eaa0e52 /
 ## e4ec580da1956459 / props 7e78d4e1e3db1a61 (still the values with alleys 0, road_variety 0: tests/test_city_variety.gd).
+## Re-captured 2026-11-28 (building gaps R2.30c, CityPlan._close_gaps: no gap between two buildings in [3, 5) m; with
+## gap_close 0 the plan is the one before). Was bd1d848c575e85df / 3eb0728c9b4cffa2 / props f321076ebd6e98f1.
 func _goldens() -> void:
-	eq(CityPlan.make({"seed": 1}).checksum(), "bd1d848c575e85df", "downtown 0: the seed 1 plan checksum (golden)")
-	eq(CityPlan.make({"seed": 1, "walls": 1.0}).checksum(), "3eb0728c9b4cffa2", "downtown 0: the walled plan checksum (golden)")
-	eq(CityPropLayout.checksum(CityPropLayout.layout(CityPlan.make({"seed": 1}))), "f321076ebd6e98f1", "downtown 0: the props layout (golden)")
+	eq(CityPlan.make({"seed": 1}).checksum(), "2c6655a3f2bcd061", "downtown 0: the seed 1 plan checksum (golden)")
+	eq(CityPlan.make({"seed": 1, "walls": 1.0}).checksum(), "b3ded322dcb045d0", "downtown 0: the walled plan checksum (golden)")
+	eq(CityPropLayout.checksum(CityPropLayout.layout(CityPlan.make({"seed": 1}))), "59ad21c4d7ce5532", "downtown 0: the props layout (golden)")
 	check(CityPlan.make({"seed": 1}).downtown_blocks().is_empty(), "no zone on its own by default")
 
 

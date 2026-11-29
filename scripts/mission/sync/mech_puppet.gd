@@ -120,6 +120,7 @@ func _apply_damage(st: NetMechState) -> void:
 		target.redeploying = redeploying
 		target.revive_progress = st.revive * DownedRules.REVIVE_TIME
 		target.aid_charges = st.aid
+		target.sync_fans()   # a hover puppet (the Wasp): fans_alive / downed from the mirrored HP (no tick here)
 
 
 ## Turn each weapon model to its owner's barrel aim.

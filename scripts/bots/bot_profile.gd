@@ -19,6 +19,7 @@ const LOADOUTS := {
 	# cannot climb to, a radiator for its heavier heat. "belly": the belly turret prototype's gatling (docs/design/
 	# bulwark-effectiveness.md; drop the key with the prototype).
 	"bulwark": {"side_l": "autocannon", "side_r": "rockets", "back_l": "mortar", "back_r": "radiator", "belly": "gatling"},
+	"wasp": {"side_l": "laser", "side_r": "swivel", "belly": "gatling"},
 }
 
 const PROFILES := {

@@ -4,11 +4,41 @@ extends PanelContainer
 ## between-rounds board): the outcome and mission time on top, then a grid with the pilots' names across the top row
 ## (seat order, bots by name) and one stat per row; each row's leaders are picked out in orange (DebriefStats.leaders:
 ## ties all lead, nothing marked when the whole crew ties). Built from DebriefStats.table(payload); presentation only.
-## FrontEnd places it over the bay, right of the menu panel; its Next button (in the menu's footer) goes to the loadout.
+## FrontEnd places it over the bay, right of the menu panel (or across the screen when that is too narrow: fit()); its
+## Next button (in the menu's footer) goes to the loadout. Text is at least 15 px (the menus' UI scale floor is 1).
 
-const LABEL_W := 210.0       ## the stat-name column
-const PILOT_W := 160.0       ## each pilot's column (long names are cut with an ellipsis)
-const ROW_H := 34.0
+const LABEL_W := 210.0       ## the stat-name column (fit() narrows it down to LABEL_MIN)
+const LABEL_MIN := 150.0
+const PILOT_W := 160.0       ## each pilot's column (fit() narrows it down to PILOT_MIN; long names wrap to 2 lines)
+const PILOT_MIN := 100.0
+const ROW_H := 34.0          ## a stat row (fit() lowers it down to ROW_MIN on a short screen)
+const ROW_MIN := 28.0
+const H_SEP := 14.0
+const PAD := 26.0            ## content margin
+const CHROME_H := 160.0      ## everything that is not a stat row: padding, title, subtitle, gaps, the rule
+
+var label_w := LABEL_W       ## the sizes show_table uses (fit sets them)
+var pilot_w := PILOT_W
+var row_h := ROW_H
+
+
+## Column widths and row height for `cols` pilots and `rows` stat rows inside max_w x max_h:
+## {label_w, pilot_w, row_h, ok}; ok false when even the minimums don't fit (the caller gives it more room).
+static func fit(cols: int, rows: int, max_w: float, max_h: float) -> Dictionary:
+	var n := maxi(cols, 1)
+	var inner := max_w - 2.0 * PAD - H_SEP * n
+	var lw := clampf(inner - n * PILOT_W, LABEL_MIN, LABEL_W)
+	var pw := minf(PILOT_W, (inner - lw) / n)
+	var rh := clampf((max_h - CHROME_H - 2.0 * (rows + 1)) / float(rows + 1), ROW_MIN, ROW_H)
+	var ok := pw >= PILOT_MIN and CHROME_H + (rows + 1) * (rh + 2.0) <= max_h
+	return {"label_w": lw, "pilot_w": maxf(pw, PILOT_MIN), "row_h": rh, "ok": ok}
+
+
+## Use fit()'s sizes for the next show_table.
+func use_fit(f: Dictionary) -> void:
+	label_w = float(f["label_w"])
+	pilot_w = float(f["pilot_w"])
+	row_h = float(f["row_h"])
 const TITLE_SIZE := 30
 const NAME_SIZE := 20
 const STAT_SIZE := 18
@@ -67,11 +97,11 @@ func show_table(t: Dictionary) -> void:
 	grid = GridContainer.new()
 	grid.name = "Grid"
 	grid.columns = 1 + columns.size()
-	grid.add_theme_constant_override("h_separation", 14)
+	grid.add_theme_constant_override("h_separation", int(H_SEP))
 	grid.add_theme_constant_override("v_separation", 2)
 	col.add_child(grid)
-	var corner := _label("PILOT", 14, DIM)
-	corner.custom_minimum_size = Vector2(LABEL_W, ROW_H + 6)
+	var corner := _label("PILOT", 15, DIM)
+	corner.custom_minimum_size = Vector2(label_w, row_h + 6)
 	corner.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
 	grid.add_child(corner)
 	for c: Dictionary in columns:
@@ -81,16 +111,17 @@ func show_table(t: Dictionary) -> void:
 		head.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		var l := _label(str(c["name"]), NAME_SIZE, GONE if gone else TEXT)
 		l.name = "Pilot_%d" % int(c["id"]) if int(c["id"]) >= 0 else "Bot_%d" % -int(c["id"])
-		l.custom_minimum_size = Vector2(PILOT_W, ROW_H + 6)
+		l.custom_minimum_size = Vector2(pilot_w, row_h + 6)
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		l.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
-		l.clip_text = true
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART   # a long name wraps to two lines, then the ellipsis
+		l.max_lines_visible = 2
 		l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		l.tooltip_text = str(c["name"]) + ("  (bot)" if bool(c.get("bot", false)) else "")
 		l.mouse_filter = Control.MOUSE_FILTER_PASS
 		head.add_child(l)
 		if gone:   # left mid-mission: the column stays, greyed, marked under the name
-			var tag := _label("left", 14, GONE)
+			var tag := _label("left", 15, GONE)
 			tag.name = "Left"
 			tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			head.add_child(tag)
@@ -105,8 +136,9 @@ func show_table(t: Dictionary) -> void:
 		grid.add_child(rule)
 	for r: Dictionary in t.get("rows", []):
 		var rl := _label(str(r["label"]), STAT_SIZE, DIM.lightened(0.15))
-		rl.custom_minimum_size = Vector2(LABEL_W, ROW_H)
+		rl.custom_minimum_size = Vector2(label_w, row_h)
 		rl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		rl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		grid.add_child(rl)
 		row_labels.append(rl)
 		var row: Array[Label] = []
@@ -116,7 +148,7 @@ func show_table(t: Dictionary) -> void:
 			var on := i < lead.size() and bool(lead[i])
 			var gone := bool((columns[i] as Dictionary).get("left", false))
 			var cl := _label(str(texts[i]) if i < texts.size() else "-", CELL_SIZE, ORANGE if on else (GONE if gone else TEXT))
-			cl.custom_minimum_size = Vector2(PILOT_W, ROW_H)
+			cl.custom_minimum_size = Vector2(pilot_w, row_h)
 			cl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			cl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 			if on:

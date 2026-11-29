@@ -184,6 +184,153 @@ static func has_mask(plan: CityPlan) -> bool:
 	return plan.fit_mask != null
 
 
+# --- REACH: where a mech can walk to from where it arrives on a deck (Missions R2.29) -------------------------------------
+# One source of truth for "can a mech of radius r stand at this point and walk there from the deck's arrival point": the
+# FitMask grid of radius r (plan data only: building tiers and solids under MECH_TOP and over a step, pillar cores, park
+# column rings, floor cuts + curb, ramps + 0.5 m, the walls, closed-gap footpaths), flooded 4-neighbour from the free cell
+# nearest `from`. Per deck (a ramp, lift or shaft does not link decks here). Deterministic; cached on the plan
+# (`reach_masks`), so many points cost one flood.
+#
+# `from`: the deck's arrival point, in its arc coordinates; arrival(plan) gives the one the plan exposes (the entry gate
+# on the entry deck, else where a ramp lands on the deck, else the walk-graph node nearest the deck's middle). Any point
+# works: the flood starts at the free cell nearest it within REACH_SNAP, else at the free cell nearest the walk-graph node
+# nearest it (no start: nothing is reachable).
+
+const REACH_SNAP := 12.0          ## m: how far from `from` the flood looks for a free cell to start in
+const ARRIVAL_IN := 8.0           ## m in from the wall in front of the entry gate / past a ramp's foot
+
+
+## Whether a mech of radius r can stand at `point` (its centre: the cell under it) and walk there from `from` on plan's
+## deck. See REACH above.
+static func reachable(plan: CityPlan, from: Vector2, point: Vector2, r: float = CityPlan.MECH_R_MAX) -> bool:
+	return reach_mask(plan, from, r).has(point)
+
+
+## The REACH flood of plan's deck for radius r from `from` (cached per plan, radius and 1 m cell of `from`): has(point).
+static func reach_mask(plan: CityPlan, from: Vector2, r: float = CityPlan.MECH_R_MAX) -> ReachMask:
+	var key := "%.2f:%d:%d" % [r, floori(from.x), floori(from.y)]
+	if plan.reach_masks.has(key):
+		return plan.reach_masks[key]
+	var fit_key := "fit:%.2f" % r
+	var fm: FitMask = plan.reach_masks.get(fit_key)
+	if fm == null:
+		fm = FitMask.new()
+		fm.build(plan, r)
+		plan.reach_masks[fit_key] = fm
+	var rm := ReachMask.new()
+	rm.m = fm
+	rm.flood(plan, from)
+	plan.reach_masks[key] = rm
+	return rm
+
+
+## The arrival point the plan exposes for its deck (arc coordinates; see REACH): ARRIVAL_IN in from the middle of the
+## entry gate (boundary gate role "entry", the entry deck), else ARRIVAL_IN past the foot of the first ramp that lands
+## on this deck (role "bottom"), else the walk-graph node nearest the deck's middle.
+static func arrival(plan: CityPlan) -> Vector2:
+	for w: Dictionary in plan.boundary():
+		for gt: Dictionary in w["gates"]:
+			if str(gt.get("role", "")) != "entry":
+				continue
+			var side := int(w["side"])
+			var mid := (float(gt["a"]) + float(gt["b"])) * 0.5
+			var at := float(w["at"])
+			var n: Vector2 = CityPlan.SIDE_N[side]
+			var p := Vector2(at, mid) if side < 2 else Vector2(mid, at)
+			return p - n * ARRIVAL_IN
+	for rp: Dictionary in plan.ramps:
+		if str(rp["role"]) != "bottom":
+			continue
+		var dir := signf(float(rp["s_foot"]) - float(rp["s_top"]))
+		return Vector2((float(rp["x0"]) + float(rp["x1"])) * 0.5, float(rp["s_foot"]) + dir * ARRIVAL_IN)
+	var g := CityGraphs.walk_graph(plan)
+	var best := Vector2.ZERO
+	var best_d := INF
+	for nd: Vector2 in g["nodes"]:
+		var dd := nd.distance_squared_to(plan.extent.get_center())
+		if dd < best_d:
+			best_d = dd
+			best = nd
+	return best
+
+
+## A REACH flood (SiteFit.reach_mask): the FitMask it runs on, the cells reached, the cell it started in (-1: none).
+class ReachMask extends RefCounted:
+	var m: FitMask
+	var reached := PackedByteArray()
+	var start := -1
+
+	## Whether the cell under `point` was reached (goal_r > 0: any reached cell whose centre lies within goal_r of it).
+	func has(point: Vector2, goal_r: float = 0.0) -> bool:
+		if start < 0:
+			return false
+		if goal_r <= 0.0:
+			var c := m.index_of(point)
+			return c >= 0 and reached[c] == 1
+		var n := int(ceilf(goal_r / m.cell)) + 1
+		var ci := int(floorf((point.x - m.origin.x) / m.cell))
+		var cj := int(floorf((point.y - m.origin.y) / m.cell))
+		for dj in range(-n, n + 1):
+			for di in range(-n, n + 1):
+				var i := ci + di
+				var j := cj + dj
+				if i < 0 or j < 0 or i >= m.nx or j >= m.ns:
+					continue
+				var c := j * m.nx + i
+				if reached[c] == 1 and m.centre(c).distance_to(point) <= goal_r:
+					return true
+		return false
+
+	func flood(plan: CityPlan, from: Vector2) -> void:
+		reached.resize(m.nx * m.ns)
+		reached.fill(0)
+		start = _nearest_free(from)
+		if start < 0:
+			var g := CityGraphs.walk_graph(plan)
+			var best := Vector2.INF
+			for nd: Vector2 in g["nodes"]:
+				if best == Vector2.INF or nd.distance_squared_to(from) < best.distance_squared_to(from):
+					best = nd
+			if best != Vector2.INF:
+				start = _nearest_free(best)
+		if start < 0:
+			return
+		var q := PackedInt32Array([start])
+		reached[start] = 1
+		var head := 0
+		while head < q.size():
+			var c := q[head]
+			head += 1
+			var i := c % m.nx
+			for nb: int in [c - 1 if i > 0 else -1, c + 1 if i < m.nx - 1 else -1, c - m.nx, c + m.nx]:
+				if nb < 0 or nb >= reached.size() or reached[nb] == 1 or m.free[nb] == 0:
+					continue
+				reached[nb] = 1
+				q.append(nb)
+
+	## The free cell nearest p within REACH_SNAP (ties: lower index), -1 when none.
+	func _nearest_free(p: Vector2) -> int:
+		var n := int(ceilf(SiteFit.REACH_SNAP / m.cell))
+		var ci := int(floorf((p.x - m.origin.x) / m.cell))
+		var cj := int(floorf((p.y - m.origin.y) / m.cell))
+		var best := -1
+		var best_d := INF
+		for dj in range(-n, n + 1):
+			for di in range(-n, n + 1):
+				var i := ci + di
+				var j := cj + dj
+				if i < 0 or j < 0 or i >= m.nx or j >= m.ns:
+					continue
+				var c := j * m.nx + i
+				if m.free[c] == 0:
+					continue
+				var d := m.centre(c).distance_squared_to(p)
+				if d <= SiteFit.REACH_SNAP * SiteFit.REACH_SNAP and (d < best_d or (d == best_d and c < best)):
+					best = c
+					best_d = d
+		return best
+
+
 ## Where a disc of radius `r` (the fit disc) can stand on a deck and where it can get to, from plan data: a FIT_CELL grid
 ## over the extent. A cell is FREE when the disc centred on it touches nothing a mech cannot walk through below
 ## CityPlan.MECH_TOP (CityPlan.court_open's obstacles): building tiers and solids lower than MECH_TOP and higher than a
@@ -246,6 +393,10 @@ class FitMask extends RefCounted:
 			var s0 := minf(float(rp["s_top"]), float(rp["s_foot"]))
 			var s1 := maxf(float(rp["s_top"]), float(rp["s_foot"]))
 			block_rect(Rect2(float(rp["x0"]), s0, float(rp["x1"]) - float(rp["x0"]), s1 - s0), 0.5)
+		# Closed building gaps left as pedestrian footpaths (CityPlan._close_gaps, under GAP_LO): never a mech's way, whatever
+		# the disc (any disc over 1.5 m is blocked by the walls either side anyway).
+		for f: Dictionary in plan.footpaths:
+			block_rect(f["rect"], 0.0)
 		# Seeds: along every walk-graph edge, every half metre.
 		seeds.resize(nx * ns)
 		seeds.fill(0)

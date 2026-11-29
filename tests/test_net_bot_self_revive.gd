@@ -8,7 +8,7 @@ extends NetTest
 const PEERS := 1
 const LINKS := ["off"]
 const NET_TIMEOUT := 150   # test_runner reads this literal
-const SEED := 35
+const SEED := 62
 const SELF_TIMEOUT := 12.0  ## s for the self-revive (rise 0.5 + 4 s of beam, with margin)
 
 var td: MissionScene

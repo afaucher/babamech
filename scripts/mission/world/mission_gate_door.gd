@@ -17,7 +17,8 @@ extends Node3D
 ## between the two openings (reach_lo / reach_hi: the two jambs meet as one pier), the sign pier stands on the free side
 ## (pier_side), and where a leaf's pocket in the wall would cross a neighbour's opening both leaves slide to the other
 ## side (slide: the far leaf steps back and runs behind the near one; shut, the door looks the same). The bay may sit off
-## centre (ix0 .. ix1, MissionWorld.bay_span) to keep clear of a tram tunnel beside it.
+## centre (ix0 .. ix1, MissionWorld.bay_span) to keep clear of a tram tunnel beside it. The entry door's bay is wider and
+## deeper (bay_depth: MissionWorld.ENTRY_BAY_W x ENTRY_BAY_DEPTH, R2.31: room for the crew to steer out round idle mechs), built the same way.
 ## Collision (the wall's own slab is cut at the gate by MissionWorld and rebuilt round it): `door_shape` fills the opening
 ## from the wall plane 2.8 m back while shut / warning / sealed (blocks(): never while the leaves move, so a moving door
 ## can never crush or wedge a unit); the bay is a sealed box of PLATE m plates (floor, sides, back, roof) overlapping the
@@ -165,6 +166,11 @@ func build(d: CityDistrict, w: Dictionary, g: Dictionary, look: RandomNumberGene
 	add_child(siren)
 	_build_sealed(layer, look)
 	_build_collision(d, geo_d, inv)
+
+## m behind the wall plane where the bay's usable volume ends: USE_TO's margin (2 m) short of its back wall (USE_TO in a
+## standard bay; deeper in the entry bay, MissionWorld.ENTRY_BAY_DEPTH).
+func use_to() -> float:
+	return bay_depth - (BAY_DEPTH - USE_TO)
 
 ## The usable clear height inside the bay: under the light bars, over the floor's highest point.
 func clear_height() -> float:
@@ -580,7 +586,7 @@ func light_point() -> Vector3:
 		return Vector3(icenter, room_h - 1.5, -bay_depth * 0.5)
 	if bayless:
 		return Vector3(0, gh + lintel_h + 1.0, 2.0)
-	return Vector3(icenter, room_h - 4.0, -(USE_FROM + USE_TO) * 0.5)
+	return Vector3(icenter, room_h - 4.0, -(USE_FROM + use_to()) * 0.5)
 
 func world_point() -> Vector3:
 	return global_transform * Vector3(0, gh * 0.5, 0) if is_inside_tree() else transform * Vector3(0, gh * 0.5, 0)

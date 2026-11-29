@@ -412,6 +412,8 @@ func _fact(peer: int, m: Node3D, downed: bool, redeploying: bool = false) -> Dic
 	var a := drive.stack.to_deck_arc(m.global_position)
 	var f := {"peer": peer, "downed": downed, "redeploying": redeploying, "deck": int(a["deck"]), "x": float(a["x"]),
 		"s": float(a["s"])}
+	if m is MechController and not (m as MechController).in_zone_height():
+		f["aloft"] = true   # a Wasp flying above the zone's height: zones and flags skip it (it has to come down)
 	if rules != null and rules.exit_open():
 		f["exit"] = _in_exit(m)
 	return f
@@ -524,7 +526,7 @@ func _evaluate_plan() -> bool:
 	var live := _live_enemies()
 	var changed := rules.evaluate({"t": t, "enemies": enemies, "crew": crew_f, "waves_left": director.waves_left_all(),
 		"waves": director.state()["waves"], "zone_enemies": _zone_enemies(live), "assets": asset_hp.duplicate(),
-		"defend_waves": director.objective_waves()})
+		"defend_waves": director.objective_waves(), "drones": _drones_per_deck(live, enemies.size())})
 	_arm_assets()
 	if rules.exit_open() and not _exit_sent:
 		_exit_sent = true
@@ -577,6 +579,18 @@ func _live_enemies() -> Array:
 	for e in drive.combat.squad.enemies:
 		if is_instance_valid(e) and not e.destroyed():
 			out.append(e)
+	return out
+
+
+## Scout drones (enemy_type "drone"; the drop drone is "dropship") alive per deck, by spawn_deck like the "enemies" fact
+## (EnemySync.alive_per_deck): MissionRules' sweep drone stragglers.
+func _drones_per_deck(live: Array, decks: int) -> Array[int]:
+	var out: Array[int] = []
+	out.resize(maxi(decks, 1))
+	out.fill(0)
+	for e: EnemyBase in live:
+		if e.enemy_type == "drone" and not e.is_queued_for_deletion():
+			out[clampi(e.spawn_deck, 0, out.size() - 1)] += 1
 	return out
 
 
@@ -1417,7 +1431,7 @@ func _crew_within(o: Dictionary, crew_f: Array) -> bool:
 func _crew_in_zone(o: Dictionary, crew_f: Array) -> bool:
 	var z: Rect2 = o.get("zone", Rect2())
 	for c: Dictionary in crew_f:
-		if not bool(c["downed"]) and int(c["deck"]) == int(o["deck"]) and z.has_point(Vector2(float(c["x"]), float(c["s"]))):
+		if not bool(c["downed"]) and not bool(c.get("aloft", false)) and int(c["deck"]) == int(o["deck"]) and z.has_point(Vector2(float(c["x"]), float(c["s"]))):
 			return true
 	return false
 

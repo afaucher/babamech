@@ -739,13 +739,17 @@ timetable, host events): no message, no new event, the same on every machine; th
 - **Walking lanes**: an offset to the right of the walking direction, one of five lanes (-0.9 .. 0.9 m, 0.45 m apart) by
   the id (after a green: by rank in the group), mitred at corners, changed within 2.5 m of a leg's start (of its end when
   stepping into a slot), plus a seeded surge / lag of up to 0.8 m mid-leg. Fleeing and the walk home after cowering use
-  the same lanes along their routes.
+  the same lanes along their routes. After a green, people of one group who share a lane (ranks five apart) surge and lag
+  the opposite ways (`LifePlan.WRAP_SURGE`, 2026-11-28: with a seeded one each they could walk merged for a whole block).
 - **Shelter / cowering**: fleeing people still go in at their door (hidden); cowering people take the nearest spot on
   rings of 0.8 m round where they were that is 0.8 m clear of everyone already cowering there (`LifeCrowd._cower_spot`,
   records made in event order), stepping there while they flinch; the spot (`cx`, `cs`) is in the snapshot (version 3).
 - **Bodies**: a body that would lie within 0.8 m of another rests at the nearest clear spot on those rings (it slides
   there during the 0.4 s fall; kills apply in the host's event order everywhere). Dead bodies are not hit targets (only
   `_on` people are), so this is cosmetic for gameplay; the dead record keeps the hit point (`x0`, `s0`) besides the rest.
+  A calm person waiting in a crossing's slot or at a bench whose spot a body lies on (killed there waiting for an earlier
+  green: the timetable's slots do not know the dead) stands at the nearest spot 0.8 m clear of the bodies
+  (`LifeCrowd._off_bodies`, 2026-11-28; the dead are the same everywhere, so is the spot).
 - **Guaranteed (asserted in `tests/test_life_spacing.gd`**, lab district 24 / 60 / 120 people and 160 people on 90 m,
   a 220 x 240 district, two section decks; 240 s sampled every 0.5 s, then 40 s after a strength-3 threat and a 4 m blast
   at the densest spot): standing, waiting and sitting people at least 0.7 m apart (measured: 0.90 m everywhere), at most
@@ -753,7 +757,9 @@ timetable, host events): no message, no new event, the same on every machine; th
   (measured 0.70-1.23 m). **Not guaranteed: walkers.** Each walks its own closed-form route, so two strangers on one lane at
   nearly one speed can overtake slowly; asserted rare instead: within 0.4 m of another walker in at most 5 % of walker
   samples (measured 0.2-0.3 % at game densities, 1.2-4.6 % in the dense lab; 14.5 % at 160 people on 90 m, reported
-  only), longest such stretch 0.5-18 s.
+  only), longest such stretch 0.5-18 s. 2026-11-28: the building-gap rule (city-variety.md) moved the lab district's
+  doors and the 120-people lab went to 5.16 %, and a waiter stood on a body (0.0 m); with the two fixes above: 0.1-4.6 %
+  (120 people 4.55 %, 160 on 90 m 12.6 %), standing / bodies apart again.
 - **Costs**: the layouts (slots, bench slots) and the next minutes of the hold index are built in `AmbientLife`'s setup
   (`WARM_PARTS` = 4 extra setup parts, with the door trees below) and then one person a frame ahead of need
   (`LifePlan.warm_ahead`, `AHEAD` = 6 windows of 60 s): no first-use spike. Headless `_step` (crowd lab seed 1, no

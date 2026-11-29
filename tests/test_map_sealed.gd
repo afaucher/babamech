@@ -6,7 +6,8 @@ extends TestCase
 ## - through every boundary-wall gate of every kind (road door with no mission door, mission door open / shut / sealed,
 ##   collapsed, the entry / exit doors, the tram doors), straight out and at lateral offsets and angles, at walking height
 ##   and at a hop under the lintel: it gets no further than RECESS behind the wall plane (an open mission door: its
-##   staging bay, MissionGateDoor.BAY_DEPTH) and there is floor under where it stops;
+##   staging bay: MissionGateDoor.BAY_DEPTH, the entry bay MissionWorld.ENTRY_BAY_DEPTH) and there is floor under where
+##   it stops;
 ## - a tram door (open, R2.11a): neither mech capsule (Strider 2.2 m, Bulwark 3.6 m) gets through its 3.8 m opening, and a
 ##   drone-sized sphere (FLIER_R) flown into the tunnel straight, at angles, sideways and up is stopped by the tunnel's
 ##   walls, roof and back plate (CityWalls.TUNNEL_DEPTH);
@@ -198,7 +199,7 @@ func _gate(seed_: int, d: CityDistrict, w: Dictionary, g: Dictionary, door: Stri
 	var open := door == "open" and not tram      # a mech never fits an open tram door
 	var limit := MARGIN
 	if door == "open":
-		limit = (CityWalls.TUNNEL_DEPTH if tram else MissionGateDoor.BAY_DEPTH) + MARGIN
+		limit = (CityWalls.TUNNEL_DEPTH if tram else MissionWorld.plan_bay_depth(g)) + MARGIN
 	var a := float(g["a"])
 	var b := float(g["b"])
 	var gh := float(g["h"])
@@ -247,7 +248,7 @@ func _perimeter(seed_: int, d: CityDistrict, w: Dictionary, mw: MissionWorld) ->
 		var limit := MARGIN
 		for g: Dictionary in w["gates"]:
 			if u > float(g["a"]) - cap.radius and u < float(g["b"]) + cap.radius:
-				limit = maxf(limit, (MissionGateDoor.BAY_DEPTH if _door_state(d, w, g, mw) == "open" else RECESS) + MARGIN)
+				limit = maxf(limit, (MissionWorld.plan_bay_depth(g) if _door_state(d, w, g, mw) == "open" else RECESS) + MARGIN)
 		for h: float in [WALK_H, 6.0]:
 			var start := _wall_point(w, u, -(cap.radius + 1.0))
 			var p := _push(d, start, h, _out(w), PUSH)
@@ -272,16 +273,16 @@ func _bay_inside(seed_: int, d: CityDistrict, door: MissionGateDoor) -> void:
 		return
 	kinds_seen["bay_inside"] = int(kinds_seen.get("bay_inside", 0)) + 1
 	var label := "seed %d deck %d bay @%s" % [seed_, d.plan.deck, str(door.arc_mid.snapped(Vector2.ONE))]
-	var mid := (MissionGateDoor.USE_FROM + MissionGateDoor.USE_TO) * 0.5
+	var mid := (MissionGateDoor.USE_FROM + door.use_to()) * 0.5
 	var hi := door.clear_height() - cap_h - 0.4      # a hop: the capsule's top just under the light bars
 	var c := door.icenter                            # the bay's centre (off mid-door beside a tram tunnel)
 	var lim_lo := door.ix0 - MARGIN
 	var lim_hi := door.ix1 + MARGIN
-	var lim_z := MissionGateDoor.BAY_DEPTH + MARGIN
+	var lim_z := door.bay_depth + MARGIN
 	var worst_x := 0.0
 	var worst_z := 0.0
 	for h: float in [WALK_H, hi]:
-		for depth: float in [MissionGateDoor.USE_FROM + 1.0, mid, MissionGateDoor.USE_TO - 1.0]:
+		for depth: float in [MissionGateDoor.USE_FROM + 1.0, mid, door.use_to() - 1.0]:
 			for k: float in [-1.0, 1.0]:
 				for ang: float in [0.0, 30.0, -30.0, 60.0]:
 					var dir := Vector2(k, 0).rotated(deg_to_rad(ang))
@@ -299,10 +300,10 @@ func _bay_inside(seed_: int, d: CityDistrict, door: MissionGateDoor) -> void:
 					_fail("%s: pushed back from (%.0f, %.0f) h %.1f angle %.0f it reached (%.1f, %.1f)" % [label, lx, mid, h, ang, p.x, p.y])
 				elif not _floor_under_local(d, door, p):
 					_fail("%s: no floor under the stop (%.1f, %.1f)" % [label, p.x, p.y])
-		check(worst_z > MissionGateDoor.BAY_DEPTH - cap.radius - 1.5, "%s: the capsule reaches the bay's back (%.1f m)" % [label, worst_z])
+		check(worst_z > door.bay_depth - cap.radius - 1.5, "%s: the capsule reaches the bay's back (%.1f m)" % [label, worst_z])
 	# Straight up from the floor: the roof stops it.
 	var geo := CityGeo.new(d.ring)
-	for at: Vector2 in [Vector2(c, mid), Vector2(door.ix1 - 3.0, MissionGateDoor.USE_TO - 1.0)]:
+	for at: Vector2 in [Vector2(c, mid), Vector2(door.ix1 - 3.0, door.use_to() - 1.0)]:
 		var f := _local_frame(d, door, at, WALK_H)
 		var q := PhysicsShapeQueryParameters3D.new()
 		q.shape = cap
@@ -316,7 +317,7 @@ func _bay_inside(seed_: int, d: CityDistrict, door: MissionGateDoor) -> void:
 	var lx := door.ix0 + 0.5
 	while lx < door.ix1:
 		var dz := 0.5
-		while dz < MissionGateDoor.BAY_DEPTH:
+		while dz < door.bay_depth:
 			if dz >= CityWalls.WALL_THICK or absf(lx) < door.w_out - 0.3:
 				var a := door.arc(lx, dz)
 				var top := d.global_transform * geo.g_point(a.x, a.y, 2.0)
@@ -333,7 +334,7 @@ func _bay_inside(seed_: int, d: CityDistrict, door: MissionGateDoor) -> void:
 	var l0 := maxf(-lane, door.ix0 + cap.radius + 0.3)        # and inside the bay's walls
 	var l1 := minf(lane, door.ix1 - cap.radius - 0.3)
 	for lx2: float in [l0, (l0 + l1) * 0.5, l1]:
-		for depth: float in [MissionGateDoor.USE_FROM, mid, MissionGateDoor.USE_TO]:
+		for depth: float in [MissionGateDoor.USE_FROM, mid, door.use_to()]:
 			var p := _push_local(d, door, Vector2(lx2, depth), WALK_H, Vector2(0, -1), depth + 6.0)
 			if p.y > -5.9:
 				_fail("%s: rolling out from (%.1f, %.0f) the capsule stopped at (%.1f, %.1f)" % [label, lx2, depth, p.x, p.y])

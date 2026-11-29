@@ -68,6 +68,9 @@ const HOLD_GAP := 0.035
 const HOLD_PAD := Vector3(0.42, 0.56, 0.7)  ## the hold-down pad: along the arm, thickness, depth
 const HOLD_SHOE := 0.06                 ## the rubber shoe under the pad (its height below the pad)
 const HOLD_PARTS := ["Pod_l", "Pod_r"]
+## A hover chassis (the Wasp) fills its alcove with its fans: the hold-down clamp comes down over each fan's duct ring (the
+## Ring mesh under fan_l / fan_r).
+const HOLD_FAN := "Ring"
 ## Box of every mech the catalog can build (all heads, loadouts, both leg bends, the idle bob), facing +Z: the
 ## clamps of an empty alcove are fitted to it, and it is the fallback before a mech has meshes.
 const MECH_ENVELOPE := AABB(Vector3(-1.7, -0.08, -1.32), Vector3(3.4, 6.0, 3.45))
@@ -165,6 +168,8 @@ func show_crew(entries: Array) -> Array[MechModel]:
 		var e: Dictionary = entries[i]
 		var m := MechModel.new()
 		m.configure(str(e.get("head", "chicken")), str(e.get("chassis", "strider")), e.get("loadout", {}) as Dictionary)
+		if m.is_hover():
+			m.set_legs_pose(1.0)   # a hover chassis (the Wasp) stands on its legs in the bay
 		MechAccent.apply(m, str(e.get("accent", MechAccent.DEFAULT)))
 		m.position = Vector3(float(ALCOVE_X[i]), PLATFORM_H, MECH_Z)
 		m.rotation.y = MECH_YAW
@@ -287,6 +292,8 @@ static func chassis_envelope(id: String) -> AABB:
 			m.configure("chicken", id, lo)
 			m.leg_bend = bend
 			m.rebuild()
+			if m.is_hover():
+				m.set_legs_pose(1.0)   # a hover chassis (the Wasp) stands on its legs in the bay
 			m.rotation.y = MECH_YAW
 			var holder := Node3D.new()
 			holder.add_child(m)
@@ -530,6 +537,11 @@ func _reset_crew() -> void:
 		m.position = Vector3(float(ALCOVE_X[i]), PLATFORM_H, MECH_Z)
 		m.rotation.y = MECH_YAW
 		m.time_scale = 0.0
+		if m.is_hover():   # landed in its cradle: legs standing, fans still and level
+			m.set_fan_spin(0.0)
+			m.set_fan_tilt(Vector2.ZERO)
+			m.set_bank(0.0, 0.0)
+			m.set_legs_pose(1.0)
 		m.pose()
 	for c in _crew_root.get_children() if _crew_root != null else []:
 		(c as Node3D).visible = true
@@ -664,7 +676,7 @@ func _hold_part(i: int, s: float) -> AABB:
 	while not stack.is_empty():
 		var n: Node = stack.pop_back()
 		stack.append_array(n.get_children())
-		if n is MeshInstance3D and str(n.name) in HOLD_PARTS:
+		if n is MeshInstance3D and (str(n.name) in HOLD_PARTS or (str(n.name) == HOLD_FAN and str(n.get_parent().name).begins_with("fan_"))):
 			var b := mesh_box(n as Node3D, self)
 			if s * (b.get_center().x - cx) > 0.0:
 				return b
@@ -928,7 +940,7 @@ func lab_options() -> Array:
 	return [
 		{"id": "state", "label": "State", "choices": ["prep", "alert"], "value": state},
 		{"id": "crew", "label": "Crew in the bay", "choices": ["1", "2", "3", "4"], "value": _lab_crew},
-		{"id": "chassis", "label": "Crew chassis", "choices": ["strider", "bulwark", "mixed"], "value": _lab_chassis},
+		{"id": "chassis", "label": "Crew chassis", "choices": MechCatalog.CHASSIS_ORDER + ["mixed"], "value": _lab_chassis},
 	]
 
 
@@ -947,7 +959,7 @@ func _show_lab_crew() -> void:
 	var heads := MechCatalog.HEAD_ORDER
 	var entries: Array = []
 	for i in clampi(int(_lab_crew), 1, 4):
-		var ch := _lab_chassis if _lab_chassis != "mixed" else ("bulwark" if i % 2 == 1 else "strider")
+		var ch := _lab_chassis if _lab_chassis != "mixed" else str(MechCatalog.CHASSIS_ORDER[i % MechCatalog.CHASSIS_ORDER.size()])
 		entries.append({"head": heads[i % heads.size()], "chassis": ch, "name": "Pilot %d" % (i + 1),
 			"accent": MechAccent.ORDER[i % MechAccent.ORDER.size()]})
 	show_crew(entries)

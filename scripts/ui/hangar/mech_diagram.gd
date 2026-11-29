@@ -68,7 +68,7 @@ var head := HEAD:                  ## the pilot head id (traced from its mesh)
 var slot_of: Dictionary = {}       ## {hardpoint id: slot number} for the badges (the weapon rows' numbers)
 var chassis := CHASSIS:            ## the chassis drawn (MechCatalog id): the local pilot's
 	set(v):
-		chassis = v if MechCatalog.CHASSIS.has(v) else CHASSIS
+		chassis = v if MechCatalog.CHASSIS.has(v) or MechCatalog.DRAFT_CHASSIS.has(v) else CHASSIS   # a draft: the Wasp (HUD)
 		queue_redraw()
 
 static var _lay := {}       ## layout() results by view, style, loadout and panel size
@@ -106,7 +106,7 @@ static func area(panel: Vector2) -> Rect2:
 static func component_ids(_loadout: Dictionary = {}, chassis_: String = CHASSIS) -> Array[String]:
 	var out: Array[String] = []
 	out.assign(BASE_IDS)
-	for hp: Dictionary in MechCatalog.chassis(chassis_)["hardpoints"]:
+	for hp: Dictionary in MechCatalog.entry(chassis_)["hardpoints"]:
 		out.append(str(hp["id"]))
 	return out
 
@@ -128,7 +128,7 @@ static func zones(view_: String, style_: String, loadout: Dictionary, panel: Vec
 ## ground: y, tags: {hardpoint id: pos}, xf: Transform2D}.
 static func layout(view_: String, style_: String, loadout: Dictionary, panel: Vector2, head_: String = HEAD,
 		chassis_: String = CHASSIS) -> Dictionary:
-	var key := "%s|%s|%s|%s|%s|%s" % [view_, style_, str(MechCatalog.sanitize_loadout(chassis_, loadout)), str(panel), head_,
+	var key := "%s|%s|%s|%s|%s|%s" % [view_, style_, str(MechCatalog.sanitize_loadout(chassis_, loadout, true)), str(panel), head_,
 		chassis_]
 	if not _lay.has(key):
 		_lay[key] = _layout(view_, style_, loadout, panel, head_, chassis_)
@@ -284,7 +284,7 @@ static func _signed_area(p: PackedVector2Array) -> float:
 ##   comps:  [{id, union: [poly], hulls: [poly], depth}] per component: the union of its meshes' hulls, and the hulls
 ##   joints: [{id, kind, pos}]  hip / knee / ankle / foot per leg;  axis: [top, bottom];  ground: y;  tags: {hp: pos}
 static func geometry(view_: String, loadout: Dictionary, head_: String = HEAD, chassis_: String = CHASSIS) -> Dictionary:
-	var key := "%s|%s|%s|%s" % [view_, str(MechCatalog.sanitize_loadout(chassis_, loadout)), head_, chassis_]
+	var key := "%s|%s|%s|%s" % [view_, str(MechCatalog.sanitize_loadout(chassis_, loadout, true)), head_, chassis_]
 	if not _geo.has(key):
 		_geo[key] = _build(view_, loadout, head_, chassis_)
 	return _geo[key]
@@ -307,6 +307,7 @@ static func _basis(view_: String) -> Array:
 static func _build(view_: String, loadout: Dictionary, head_: String, chassis_: String = CHASSIS) -> Dictionary:
 	var m := MechModel.new()
 	m.art = "lowpoly"
+	m.show_drafts = MechCatalog.DRAFT_CHASSIS.has(chassis_)   # the Wasp (only a built draft mech's HUD asks for it)
 	m.configure(head_, chassis_, loadout)
 	if bool((CAMS.get(view_, CAMS["front"]) as Dictionary)["stride"]):
 		m.params["gait"] = 1.0
@@ -317,7 +318,7 @@ static func _build(view_: String, loadout: Dictionary, head_: String, chassis_: 
 	var f: Vector3 = b[2]
 	var proj := func(p: Vector3) -> Vector2: return Vector2(p.dot(r), -p.dot(u))
 	var meshes: Array = []   # {id, group, pts, depth}
-	_walk(m, Transform3D.IDENTITY, "torso", "", meshes, r, u, f)
+	_walk(m, Transform3D.IDENTITY, "torso", "", meshes, r, u, f, m.is_hover())
 	# Groups (parts) and components.
 	var groups := {}
 	var order: Array = []
@@ -347,12 +348,12 @@ static func _build(view_: String, loadout: Dictionary, head_: String, chassis_: 
 		if hull.size() < 3:
 			continue
 		var nm := str(grp["name"])
-		var minor := nm == "eye" or nm.begins_with("hip_") or nm.begins_with("knee_") or nm.begins_with("ankle_") \
+		var minor := nm == "eye" or nm.begins_with("leg:") or nm.begins_with("hip_") or nm.begins_with("knee_") or nm.begins_with("ankle_") \
 			or nm.begins_with("socket_") or nm == "Pelvis" or nm == "Hatch"
 		out_groups.append({"id": grp["id"], "name": nm, "hull": hull, "depth": float(grp["dsum"]) / int(grp["n"]),
 			"minor": minor, "weapon": not nm.ends_with(":mount")})
 	# A hardpoint with no hardware and no weapon (an empty back mount) still gets a zone: a small square at its mount.
-	for hp: Dictionary in MechCatalog.chassis(chassis_)["hardpoints"]:
+	for hp: Dictionary in MechCatalog.entry(chassis_)["hardpoints"]:
 		var hid := str(hp["id"])
 		if comps.has(hid):
 			continue
@@ -377,7 +378,7 @@ static func _build(view_: String, loadout: Dictionary, head_: String, chassis_: 
 		out_comps.append({"id": id, "union": _union(c["hulls"]), "hulls": c["hulls"], "depth": float(c["dsum"]) / int(c["n"])})
 	# Joints, axis, ground, hardpoint tags.
 	var joints: Array = []
-	for i in 2:
+	for i in (0 if m.is_hover() else 2):   # the Wasp's leg slots are its fans: no leg joints to mark
 		var lp := m.leg_points(i)
 		var id := "leg_l" if i == 0 else "leg_r"
 		for k: String in ["hip", "knee", "ankle", "foot"]:
@@ -385,7 +386,7 @@ static func _build(view_: String, loadout: Dictionary, head_: String, chassis_: 
 				joints.append({"id": id, "kind": k, "pos": proj.call(lp[k] as Vector3)})
 	var top := m.hip_height() + 3.2
 	var tags := {}
-	for hp: Dictionary in MechCatalog.chassis(chassis_)["hardpoints"]:
+	for hp: Dictionary in MechCatalog.entry(chassis_)["hardpoints"]:
 		var hid := str(hp["id"])
 		var pts := PackedVector2Array()
 		for grp: Dictionary in out_groups:
@@ -409,7 +410,10 @@ static func _build(view_: String, loadout: Dictionary, head_: String, chassis_: 
 
 
 ## Collect every visible mesh under `n` (model space via `xf`), projected, tagged with its component and part group.
-static func _walk(n: Node, xf: Transform3D, comp: String, group: String, out: Array, r: Vector3, u: Vector3, f: Vector3) -> void:
+## `hover` (the Wasp): its lift fans (fan_l / fan_r) are the leg components (the leg slots, PlayerTarget) and its mini legs
+## are part of the hull (torso: no component of their own).
+static func _walk(n: Node, xf: Transform3D, comp: String, group: String, out: Array, r: Vector3, u: Vector3, f: Vector3,
+		hover: bool = false) -> void:
 	var t := xf
 	var nm := str(n.name)
 	if n is Node3D:
@@ -428,6 +432,14 @@ static func _walk(n: Node, xf: Transform3D, comp: String, group: String, out: Ar
 	elif comp.begins_with("side_") or comp.begins_with("shoulder_") or comp.begins_with("back") or comp == "belly":   # back, back_l, back_r; the Bulwark's belly turret
 		if group == comp:
 			group = comp + (":mount" if nm == "Mount" else ":weapon")
+	elif hover and comp == "torso" and group == "" and (nm == "fan_l" or nm == "fan_r"):
+		comp = "leg_" + nm.right(1)
+		group = nm
+	elif hover and comp == "torso":
+		if group == "" and nm in ["Torso", "Nose", "Hatch", "Fin", "Strut_l", "Strut_r"]:
+			group = nm
+		elif group == "" and (nm.begins_with("hip_") or nm.begins_with("socket_")):
+			group = "leg:" + nm   # a mini leg: drawn with the hull (minor: no geometric part of its own)
 	elif comp != "head":
 		for part: String in ["thigh_", "shin_", "tarsus_", "hip_", "knee_", "ankle_", "foot_", "socket_"]:
 			if nm.begins_with(part) and (nm.ends_with("_l") or nm.ends_with("_r")) and group == "":
@@ -453,7 +465,7 @@ static func _walk(n: Node, xf: Transform3D, comp: String, group: String, out: Ar
 		if pts.size() >= 3:
 			out.append({"id": comp, "group": group if group != "" else comp, "pts": pts, "depth": dsum / pts.size()})
 	for c in n.get_children():
-		_walk(c, t, comp, group, out, r, u, f)
+		_walk(c, t, comp, group, out, r, u, f, hover)
 
 
 static func _hull(pts: PackedVector2Array) -> PackedVector2Array:
@@ -609,7 +621,7 @@ static func paint(c: CanvasItem, panel: Vector2, view_: String, style_: String, 
 			c.draw_arc(pos, 2.6, 0.0, TAU, 12, jc, 1.0, true)
 			c.draw_circle(pos, 0.9, jc)
 		var slot := 1
-		for hpd: Dictionary in MechCatalog.chassis(chassis_)["hardpoints"]:
+		for hpd: Dictionary in MechCatalog.entry(chassis_)["hardpoints"]:
 			var hid := str(hpd["id"])
 			var num := int(slot_of.get(hid, slot))
 			if (lay["badges"] as Dictionary).has(hid):

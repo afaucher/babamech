@@ -440,6 +440,21 @@ mission seed. `MissionPlan.make(sec, overrides)`; `checksum()` joins the load ba
   `share` is the group's fraction of the deck's pool (the spawner turns it into units from the reserve budget = the solo
   deck budget x CREW_SCALE, x 1.75, 12 at most).
 
+**Placement: reachable (R2.29, 2026-11-28).** Every placed objective site (flag mast, defend relay), every zone (the
+flag / defend zone round its site, the extraction hold zone), every supply depot and every pickup (none exist yet) stands
+where the widest mech (a disc of `CityPlan.MECH_R_MAX`) can walk to from the deck's arrival point (`SiteFit.arrival`: the
+entry gate on the entry deck, else the foot of the ramp landing there), measured by `SiteFit.reach_mask` (one flood per
+deck, cached on the deck's plan). "Reaches" means into the zone, not to its centre: flag / defend `SiteFit.FIT_GOAL` (0.9)
+x the radius, the hold zone 1 m inside its rect, a depot its stand spot within claim range. The plan picks sites from the
+section (`MissionPlan`, no city plan); the world places them on the built deck with Environment's rules, which carry the
+reach test: flags and relays by the fit rule (`SiteFit.snap_fit`: the snap candidates in order, the first a fit disc gets
+to from the walk graph wins), depots by `SiteFit.place_depots` (keep-out, ring, stand spot, reach; no fallback: unplaced
+rather than out of reach). Guarded by `tests/test_site_reach.gd` (section seeds 1-40 x 2 / 3 / 5 decks, every pinned
+seed among them): every site, zone and depot reachable from the arrival, every arrival has a start cell, no flag / relay
+from snap_fit's last resort (fit = false), no depot unplaced. Measured 2026-11-28: 1644 placements on 400 decks, none out
+of reach. Open (Environment's): `snap_fit` and the depot REACH test a fit disc against the walk graph's cells, not the
+arrival's flood, and `snap_fit` still has a last resort that keeps snap's pick (fit = false); the test fails on either.
+
 **Superseded 2026-11-23 by the `PacingDirector`** (`pacing_director.gd`, docs/design/pacing-director.md section 1: states,
 quiet cap, objective spikes, scout calls, co-op scaling; same order shape plus `reason`). The WaveDirector described
 below no longer exists; kept for the record. **`WaveDirector`** (`wave_director.gd`): host only, the queue and the caps.

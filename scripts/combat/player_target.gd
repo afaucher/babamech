@@ -3,7 +3,10 @@ extends CombatTarget
 ## The player mech as a CombatTarget (docs/design/weapons.md §2, vertical-slice.md S5 bridge):
 ##   - Component HP: torso 400, leg_l 200, leg_r 200, head 100, each mounted weapon hardpoint 80 (the Strider; another
 ##     chassis: CHASSIS_COMPONENT_HP, its hit spheres CHASSIS_BODY_SPHERES / CHASSIS_HARDPOINT_SPHERES, its wall probe
-##     the catalog capsule; all by the bound model's chassis_id, the same on every machine).
+##     the catalog capsule; all by the bound model's chassis_id, the same on every machine). The Wasp (hover) has its two
+##     lift FANS in the leg slots (leg_l / leg_r: the codec's ids, labels "Left fan" / "Right fan" in the HUD), so a dead
+##     fan downs it like a leg; sync_fans() hands the fan / downed state to its controller (can_fly), and its hard
+##     landings hit the torso (fall_damage).
 ##   - Owner-authoritative (owner_peer = local_peer()): the victim's machine decides hits on its own mech.
 ##   - Bridges knockback impulse onto MechController.velocity, target heat onto MechController.add_heat(),
 ##     and exposes `component_fractions()` for MechHud + `is_slot_destroyed(hp)` for WeaponRack.
@@ -132,6 +135,13 @@ const CHASSIS_HARDPOINT_SPHERES := {
 		# under the keel and reaches ~3 m further forward; the sphere sits on the gun's front half.
 		"belly": {"center": Vector3(0.0, 2.6, -2.2), "radius": 0.9},
 	},
+	# The Wasp (2026-11-28, build step 2; ids are the wire's: side_l / side_r the stub guns, belly the chin turret): the stub
+	# guns hang 2.6-3.4 m out, 3 m up, reaching ~3.5 m forward of the mount; the chin gun hangs 0.2-2 m up under the nose.
+	"wasp": {
+		"side_l": {"center": Vector3(-2.75, 3.0, -1.6), "radius": 1.0},
+		"side_r": {"center": Vector3(2.75, 3.0, -1.6), "radius": 1.0},
+		"belly": {"center": Vector3(0.0, 1.2, -2.9), "radius": 1.0},
+	},
 }
 ## Other chassis' body spheres (same frame; a chassis not listed uses BODY_SPHERES). The FIRST sphere of a list is the
 ## mech's aim centre (enemies aim at a target's first hit sphere: EnemyBase._target_aim_center), so it sits at the
@@ -184,6 +194,82 @@ const CHASSIS_BODY_SPHERES := {
 		{"component": "leg_l", "center": Vector3(-3.38, 0.3, 0.22), "radius": 0.9},
 		{"component": "leg_r", "center": Vector3(3.38, 0.3, 0.22), "radius": 0.9},
 	],
+	## The Wasp (2026-11-28, build step 2, docs/design/wasp-hover.md section 2; numbers in test_chassis_body): the egg hull
+	## (torso; with the hatch rim, fin, fan struts and the mini legs, which are no component of their own: a hit on them is a
+	## hit on the hull they hang from), the pilot (head), and the two duct rings with their rotors (the fans: leg_l / leg_r,
+	## the leg slots on the wire, so losing a fan downs it like a walker losing a leg). Landed pose (legs standing); in
+	## flight the legs tuck up under the hull and the body banks a few degrees, inside the same volumes.
+	"wasp": [
+		{"component": "torso", "center": Vector3(0.0, 3.0, -0.2), "radius": 1.4},                # the aim centre (inside the hull)
+		{"component": "torso", "center": Vector3(-1.0, 2.4, -1.6), "radius": 1.0},               # egg hull: a grid of overlapping spheres
+		{"component": "torso", "center": Vector3(1.0, 2.4, -1.6), "radius": 1.0},
+		{"component": "torso", "center": Vector3(-1.0, 3.6, -1.6), "radius": 1.0},
+		{"component": "torso", "center": Vector3(1.0, 3.6, -1.6), "radius": 1.0},
+		{"component": "torso", "center": Vector3(-1.0, 2.4, -0.5), "radius": 1.0},
+		{"component": "torso", "center": Vector3(1.0, 2.4, -0.5), "radius": 1.0},
+		{"component": "torso", "center": Vector3(-1.0, 3.6, -0.5), "radius": 1.0},
+		{"component": "torso", "center": Vector3(1.0, 3.6, -0.5), "radius": 1.0},
+		{"component": "torso", "center": Vector3(-1.0, 2.4, 0.6), "radius": 1.0},
+		{"component": "torso", "center": Vector3(1.0, 2.4, 0.6), "radius": 1.0},
+		{"component": "torso", "center": Vector3(-1.0, 3.6, 0.6), "radius": 1.0},
+		{"component": "torso", "center": Vector3(1.0, 3.6, 0.6), "radius": 1.0},
+		{"component": "torso", "center": Vector3(-0.7, 2.4, 1.6), "radius": 0.95},               # tail
+		{"component": "torso", "center": Vector3(0.7, 2.4, 1.6), "radius": 0.95},
+		{"component": "torso", "center": Vector3(-0.7, 3.6, 1.6), "radius": 0.95},
+		{"component": "torso", "center": Vector3(0.7, 3.6, 1.6), "radius": 0.95},
+		{"component": "torso", "center": Vector3(0.0, 4.2, -1.85), "radius": 0.45},              # hatch front
+		{"component": "torso", "center": Vector3(0.0, 3.0, -2.2), "radius": 0.7},                # nose
+		{"component": "torso", "center": Vector3(0.0, 2.2, -2.1), "radius": 0.6},                # chin block
+		{"component": "torso", "center": Vector3(1.0, 4.75, -0.42), "radius": 0.5},              # hatch rim
+		{"component": "torso", "center": Vector3(0.5, 4.75, 0.45), "radius": 0.5},
+		{"component": "torso", "center": Vector3(-0.5, 4.75, 0.45), "radius": 0.5},
+		{"component": "torso", "center": Vector3(-1.0, 4.75, -0.42), "radius": 0.5},
+		{"component": "torso", "center": Vector3(-0.5, 4.75, -1.29), "radius": 0.5},
+		{"component": "torso", "center": Vector3(0.5, 4.75, -1.29), "radius": 0.5},
+		{"component": "torso", "center": Vector3(0.0, 4.6, 1.3), "radius": 0.5},                 # fin
+		{"component": "torso", "center": Vector3(0.0, 5.2, 1.75), "radius": 0.6},
+		{"component": "torso", "center": Vector3(0.0, 5.75, 1.95), "radius": 0.4},
+		{"component": "torso", "center": Vector3(-1.9, 4.32, 0.43), "radius": 0.4},              # fan struts
+		{"component": "torso", "center": Vector3(1.9, 4.32, 0.43), "radius": 0.4},
+		{"component": "torso", "center": Vector3(-2.6, 4.32, 0.43), "radius": 0.4},
+		{"component": "torso", "center": Vector3(2.6, 4.32, 0.43), "radius": 0.4},
+		{"component": "torso", "center": Vector3(-0.95, 1.15, 0.3), "radius": 0.5},              # mini legs: socket / hip / thigh
+		{"component": "torso", "center": Vector3(0.95, 1.15, 0.3), "radius": 0.5},
+		{"component": "torso", "center": Vector3(-0.97, 0.55, 0.4), "radius": 0.45},             # knee / shin
+		{"component": "torso", "center": Vector3(0.97, 0.55, 0.4), "radius": 0.45},
+		{"component": "torso", "center": Vector3(-0.95, 0.22, -0.25), "radius": 0.5},            # foot
+		{"component": "torso", "center": Vector3(0.95, 0.22, -0.25), "radius": 0.5},
+		{"component": "torso", "center": Vector3(-0.95, 0.2, -1.0), "radius": 0.55},             # toes
+		{"component": "torso", "center": Vector3(0.95, 0.2, -1.0), "radius": 0.55},
+		{"component": "torso", "center": Vector3(-0.35, 0.2, -0.95), "radius": 0.4},
+		{"component": "torso", "center": Vector3(0.35, 0.2, -0.95), "radius": 0.4},
+		{"component": "torso", "center": Vector3(-1.55, 0.2, -0.95), "radius": 0.4},
+		{"component": "torso", "center": Vector3(1.55, 0.2, -0.95), "radius": 0.4},
+		{"component": "torso", "center": Vector3(-0.97, 0.6, 0.85), "radius": 0.45},             # knee cap / spur
+		{"component": "torso", "center": Vector3(0.97, 0.6, 0.85), "radius": 0.45},
+		{"component": "head", "center": Vector3(0.0, 6.3, -0.5), "radius": 1.0},                 # the pilot over the hatch
+		{"component": "head", "center": Vector3(0.0, 5.3, -0.3), "radius": 0.85},                # neck
+		{"component": "head", "center": Vector3(0.0, 6.1, -1.6), "radius": 0.7},                 # face / beak / wattles
+		{"component": "head", "center": Vector3(0.0, 7.3, -0.4), "radius": 0.55},                # crown / comb
+		{"component": "leg_l", "center": Vector3(-2.86, 5.05, 0.42), "radius": 0.75},            # left fan: duct ring and rotor
+		{"component": "leg_l", "center": Vector3(-3.91, 5.05, 0.42), "radius": 0.58},
+		{"component": "leg_l", "center": Vector3(-3.6, 5.05, 1.16), "radius": 0.58},
+		{"component": "leg_l", "center": Vector3(-2.86, 5.05, 1.47), "radius": 0.58},
+		{"component": "leg_l", "center": Vector3(-2.12, 5.05, 1.16), "radius": 0.58},
+		{"component": "leg_l", "center": Vector3(-1.81, 5.05, 0.42), "radius": 0.58},
+		{"component": "leg_l", "center": Vector3(-2.12, 5.05, -0.32), "radius": 0.58},
+		{"component": "leg_l", "center": Vector3(-2.86, 5.05, -0.63), "radius": 0.58},
+		{"component": "leg_l", "center": Vector3(-3.6, 5.05, -0.32), "radius": 0.58},
+		{"component": "leg_r", "center": Vector3(2.86, 5.05, 0.42), "radius": 0.75},             # right fan: duct ring and rotor
+		{"component": "leg_r", "center": Vector3(3.91, 5.05, 0.42), "radius": 0.58},
+		{"component": "leg_r", "center": Vector3(3.6, 5.05, 1.16), "radius": 0.58},
+		{"component": "leg_r", "center": Vector3(2.86, 5.05, 1.47), "radius": 0.58},
+		{"component": "leg_r", "center": Vector3(2.12, 5.05, 1.16), "radius": 0.58},
+		{"component": "leg_r", "center": Vector3(1.81, 5.05, 0.42), "radius": 0.58},
+		{"component": "leg_r", "center": Vector3(2.12, 5.05, -0.32), "radius": 0.58},
+		{"component": "leg_r", "center": Vector3(2.86, 5.05, -0.63), "radius": 0.58},
+		{"component": "leg_r", "center": Vector3(3.6, 5.05, -0.32), "radius": 0.58},
+	],
 }
 ## Extra head spheres for a pilot head that sticks out past a chassis' head spheres: chassis -> head id -> spheres (the
 ## head id is spawn data like the chassis). The Bulwark's head spheres fit the chicken / pickle / corn; the duck's bill
@@ -203,6 +289,14 @@ const CHASSIS_HEAD_EXTRA := {
 			{"component": "head", "center": Vector3(-1.15, 7.75, -0.25), "radius": 0.6},
 			{"component": "head", "center": Vector3(1.15, 7.75, -0.25), "radius": 0.6}],
 	},
+	"wasp": {   # the chicken / pickle / duck fit its head spheres; the corn's leaves and the dog's ears and snout stick out
+		"corn": [{"component": "head", "center": Vector3(-1.0, 5.8, -0.3), "radius": 0.6},
+			{"component": "head", "center": Vector3(1.0, 5.8, -0.3), "radius": 0.6},
+			{"component": "head", "center": Vector3(0.0, 5.8, 0.9), "radius": 0.45}],
+		"dog": [{"component": "head", "center": Vector3(-1.3, 6.25, -0.4), "radius": 0.55},
+			{"component": "head", "center": Vector3(1.3, 6.25, -0.4), "radius": 0.55},
+			{"component": "head", "center": Vector3(0.0, 5.8, -2.4), "radius": 0.45}],
+	},
 }
 ## Other chassis' component HP (a chassis not listed uses COMPONENT_HP). Same component ids on every chassis (the codec,
 ## the HUD, the revive / repair logic know them); hardpoints are WEAPON_HP on every chassis. The Bulwark (heavy, 55 t
@@ -212,6 +306,9 @@ const CHASSIS_HEAD_EXTRA := {
 ## as often.
 const CHASSIS_COMPONENT_HP := {
 	"bulwark": {"torso": 900.0, "leg_l": 420.0, "leg_r": 420.0, "head": 150.0},
+	# The Wasp (docs/design/wasp-hover.md section 2, (tune)): leg_l / leg_r are its two lift FANS (the leg slots: losing
+	# one downs it, as a walker losing a leg). 580 core against the Strider's 900: it survives by not being hit.
+	"wasp": {"torso": 260.0, "leg_l": 110.0, "leg_r": 110.0, "head": 100.0},
 }
 ## Where an enemy looks when a low wall hides a mech's torso (EnemyBase._sight_offset): m from the aim centre (the first
 ## body sphere) up to the head and down to the legs along the mech's up, and `legs_side` m along its right (the
@@ -219,6 +316,7 @@ const CHASSIS_COMPONENT_HP := {
 const CHASSIS_SIGHT := {
 	"strider": {"head_up": 3.1, "legs_down": 3.4, "legs_side": 1.5},   # head 10 m up; a thigh / knee 3.5 m up, 1.5 m out
 	"bulwark": {"head_up": 2.4, "legs_down": 3.8, "legs_side": 3.4},   # head 7.4 m up; a shin 1.2 m up, 3.4 m out
+	"wasp": {"head_up": 3.2, "legs_down": -1.95, "legs_side": 2.86},   # head 6.3 m up; its right FAN 5 m up, 2.9 m out
 }
 
 var mech: MechController
@@ -329,7 +427,7 @@ static func body_extent(chassis_id: String) -> Dictionary:
 ## Bulwark's back_l / back_r), in catalog order.
 static func back_hardpoints(chassis_id: String) -> Array[String]:
 	var out: Array[String] = []
-	for hp: Dictionary in MechCatalog.chassis(chassis_id)["hardpoints"]:
+	for hp: Dictionary in MechCatalog.entry(chassis_id)["hardpoints"]:
 		if "back" in MechCatalog.hardpoint_mounts(hp):
 			out.append(str(hp["id"]))
 	return out
@@ -338,9 +436,9 @@ static func back_hardpoints(chassis_id: String) -> Array[String]:
 func _setup_components(loadout: Dictionary, chassis_id: String = "strider", head_id: String = "") -> void:
 	chassis = chassis_id
 	var caps := component_hp(chassis_id).duplicate()
-	var mv := MechCatalog.movement(chassis_id)
-	probe_height = float(mv["capsule_height"]) * 0.5   # the capsule's centre (Strider 4)
-	body_radius = float(mv["capsule_radius"])          # Strider 2.2, Bulwark 3.6
+	var mv := MechCatalog.movement(chassis_id, true)   # drafts: the id comes from a built model (the Wasp's own capsule)
+	probe_height = float(mv["capsule_height"]) * 0.5   # the capsule's centre (Strider 4, Wasp 2.5)
+	body_radius = float(mv["capsule_radius"])          # Strider 2.2, Bulwark 3.6, Wasp 2.2
 	var sg := sight(chassis_id)
 	sight_head_up = float(sg["head_up"])
 	sight_legs_down = float(sg["legs_down"])
@@ -358,6 +456,7 @@ func _setup_components(loadout: Dictionary, chassis_id: String = "strider", head
 	_rebuild.clear()
 	_clear_down()
 	invuln_left = 0.0
+	sync_fans()
 
 
 ## The world-space offsets from the aim centre an enemy tries when low cover hides the torso: [head, legs]. The Strider:
@@ -409,11 +508,30 @@ func apply_damage(amount: float, component: String, src: String) -> void:
 			disable_cause = c
 			_respawn_left = auto_respawn_delay
 			player_disabled.emit(c)
+	sync_fans()
+
+
+## A hover chassis (the Wasp): its bound controller's fans follow this target (docs/design/wasp-hover.md section 2):
+## `fans_alive` = the fan components (leg_l / leg_r) above 0 HP, `downed` = disabled. A dead fan is a destroyed core
+## component, so the mech is downed and can_fly() is false: in the air it drops onto its legs where it is (downed mechs
+## take no damage, the drop is free); revived or redeployed, the fans are back and it can lift off. The mech's own verb
+## on its own body (this target IS that mech's damage model); no effect on a walker.
+func sync_fans() -> void:
+	if mech == null or not is_instance_valid(mech) or not mech.hover_mode:
+		return
+	var n := 0
+	for c: String in ["leg_l", "leg_r"]:
+		if float(hp.get(c, 0.0)) > 0.0:
+			n += 1
+	mech.fans_alive = n
+	mech.downed = disabled
 
 
 ## Damage from a touchdown at `speed` m/s down: {"leg": HP to each leg, "torso": HP} (zeros at or below the threshold).
 ## The FALL_* rates are the Strider's (legs 200, torso 400); another chassis loses the same SHARE of its own component HP
-## (component_hp(chassis_id)) for the same impact speed, capped at FALL_LEG_MAX of its own leg.
+## (component_hp(chassis_id)) for the same impact speed, capped at FALL_LEG_MAX of its own leg. A hover chassis (the Wasp)
+## has no fall-damage legs (its leg slots are its fans): the share a walker's leg would lose goes to its TORSO instead
+## ("leg" 0, "torso" = that share of its torso HP, capped at FALL_LEG_MAX, plus the extreme-fall torso damage).
 static func fall_damage(speed: float, chassis_id: String = "strider") -> Dictionary:
 	var caps := component_hp(chassis_id)
 	var leg_max := float(caps["leg_l"])
@@ -421,6 +539,9 @@ static func fall_damage(speed: float, chassis_id: String = "strider") -> Diction
 	var torso_k := float(caps["torso"]) / float(COMPONENT_HP["torso"])
 	var leg := minf(maxf(speed - FALL_DAMAGE_SPEED, 0.0) * FALL_LEG_PER_MS * leg_k, leg_max * FALL_LEG_MAX)
 	var torso := maxf(speed - FALL_TORSO_SPEED, 0.0) * FALL_TORSO_PER_MS * torso_k
+	if MechCatalog.is_hover(chassis_id):
+		var share := minf(maxf(speed - FALL_DAMAGE_SPEED, 0.0) * FALL_LEG_PER_MS / float(COMPONENT_HP["leg_l"]), FALL_LEG_MAX)
+		return {"leg": 0.0, "torso": share * float(caps["torso"]) + torso}
 	return {"leg": leg, "torso": torso}
 
 
@@ -429,10 +550,11 @@ func _on_hard_landing(speed: float, _severity: float) -> void:
 	if mech == null or mech.puppet or disabled:
 		return
 	var d := fall_damage(speed, chassis)
-	if float(d["leg"]) <= 0.0:
+	if float(d["leg"]) <= 0.0 and float(d["torso"]) <= 0.0:
 		return
-	apply_damage(float(d["leg"]), "leg_l", "fall")
-	apply_damage(float(d["leg"]), "leg_r", "fall")
+	if float(d["leg"]) > 0.0:
+		apply_damage(float(d["leg"]), "leg_l", "fall")
+		apply_damage(float(d["leg"]), "leg_r", "fall")
 	apply_damage(float(d["torso"]), "torso", "fall")
 
 
@@ -464,6 +586,7 @@ func tick(dt: float, _space: PhysicsDirectSpaceState3D = null) -> void:
 		if mech.is_inside_tree() and is_inside_tree():
 			global_transform = mech.global_transform
 		up = mech.up()
+		sync_fans()
 	knock.step(dt, global_position if is_inside_tree() else position, 0.0, null, probe_height, body_radius, up)
 	knock.velocity = Vector3.ZERO
 	if invuln_left > 0.0:
@@ -528,6 +651,7 @@ func revive(from: String) -> void:
 	vent_heat()
 	invuln_left = DownedRules.REVIVE_INVULN
 	revived_by = from
+	sync_fans()
 	player_revived.emit(from, t)
 
 
@@ -548,6 +672,7 @@ func _finish_redeploy() -> void:
 	_set_structure(DownedRules.RESPAWN_STRUCTURE, false)
 	_clear_down()
 	vent_heat()
+	sync_fans()
 	if on_respawn.is_valid():
 		on_respawn.call()
 	player_respawned.emit(t, true)
@@ -579,6 +704,7 @@ func repair_all() -> void:
 	_rebuild.clear()
 	_clear_down()
 	invuln_left = 0.0
+	sync_fans()
 
 
 ## The repair drone's heal (see REPAIR in the header): CombatTarget.heal's most-damaged-first spend, plus destroyed

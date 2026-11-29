@@ -67,10 +67,14 @@ func setup() -> void:
 ## "44490ab89480cf53", 5:1 "c829d1fd4826a04f", 5:4 "71800df7750d594f", 5:22 "35d47872a8323015". Re-taken the same day
 ## when the ramp slope ends moved to 6 m past the junction boxes (was 3:1 "8545842dad9403d5", 3:2 "c9e105add12b220f",
 ## 3:7 "01b362708bd61424", 3:15 "2fa66c9209349615", 3:30 "5cefbbd8d2822bfd", 5:1 "5d0e19488a571667", 5:4
-## "3d1bce2aa41ff791", 5:22 "e48fe773488c77cc").
-const BEFORE := {"3:1": "23ff7a76fcbe7aeb", "3:2": "214daff93a0f8517", "3:7": "7beae6eae9df2d8e",
-	"3:15": "2c3e0ba49e9aa880", "3:30": "54d6a000ff84c0d9", "5:1": "71d1a916b72189a8", "5:4": "7d8245de80ac1b01",
-	"5:22": "e7293a66431d027e"}
+## "3d1bce2aa41ff791", 5:22 "e48fe773488c77cc"). Re-taken 2026-11-28: ramp wave sources stand DOOR_GAP past the slope
+## run's ends (SectionPlan.ramp_run), not the whole-row span: each ramp source moves ramp_end_inset (13 m on a 14 m cross
+## road) toward its slope, the same 151 ramp sources over seeds 1-40 x decks 2 / 3 / 5 (was 3:1 "23ff7a76fcbe7aeb", 3:2
+## "214daff93a0f8517", 3:7 "7beae6eae9df2d8e", 3:15 "2c3e0ba49e9aa880", 3:30 "54d6a000ff84c0d9", 5:1 "71d1a916b72189a8",
+## 5:4 "7d8245de80ac1b01", 5:22 "e7293a66431d027e").
+const BEFORE := {"3:1": "28b7fcaa0370ee65", "3:2": "1a87a40001b0d523", "3:7": "cfde010f5b3f0a49",
+	"3:15": "bec451c7a2b53e4f", "3:30": "3eb8c73ee7e0576b", "5:1": "fe035c613e44da21", "5:4": "184e450fb6797a17",
+	"5:22": "3fb42569a5b214be"}
 ## The same plans WITH their supply depots (checksum(); added 2026-11-23, pacing-director.md §2). BEFORE above is now
 ## checksum(false): adding depots left every objective / source / pool byte-identical. Re-recorded 2026-11-24: depot sites
 ## moved into lots off the roads (MissionPlan.depot_site_for). Re-recorded 2026-11-24 (defend
@@ -80,10 +84,12 @@ const BEFORE := {"3:1": "23ff7a76fcbe7aeb", "3:2": "214daff93a0f8517", "3:7": "7
 ## "2a77ddc859ea2cde", 3:30 "4abb5fa7540b4e21", 5:1 "17baf79f24d01727", 5:4 "4c411395279f2293", 5:22 "24be21cd3d5fac3a").
 ## Re-taken for the ramp ends 6 m past the boxes (was 3:1 "9222fd7e7c0d06bf", 3:2 "1628b39c6db1259f", 3:7
 ## "7e09564c1343789d", 3:15 "52bf5a0c7f5f0491", 3:30 "3d18ae4cec7d95da", 5:1 "4cebdd8945f686c5", 5:4 "bdac0b38d0a0ce1a",
-## 5:22 "fb46f1a239baf68d").
-const WITH_DEPOTS := {"3:1": "c8f5c7e0bffc7388", "3:2": "806764ae8d809b92", "3:7": "b78cc1230c220fb2",
-	"3:15": "a0360a27ad993e8e", "3:30": "392e64519aa144a9", "5:1": "12da091abdf2810b", "5:4": "a260ea419cc666e0",
-	"5:22": "6817889bb19d61ee"}
+## 5:22 "fb46f1a239baf68d"). Re-taken 2026-11-28 with BEFORE (ramp sources on the slope run; was 3:1 "c8f5c7e0bffc7388",
+## 3:2 "806764ae8d809b92", 3:7 "b78cc1230c220fb2", 3:15 "a0360a27ad993e8e", 3:30 "392e64519aa144a9", 5:1
+## "12da091abdf2810b", 5:4 "a260ea419cc666e0", 5:22 "6817889bb19d61ee").
+const WITH_DEPOTS := {"3:1": "ffe93d55aa32464e", "3:2": "36b4c660f50acc27", "3:7": "93204b53bd28b605",
+	"3:15": "bc6ca272764df0d3", "3:30": "3d8f73cf2c74df09", "5:1": "28abc8e6806d1414", "5:4": "799aa575d6c18850",
+	"5:22": "e19f3760a6a73413"}
 
 
 ## Round 2: pools of waves_per_deck (2) + 1 per two decks of depth, at most 4; a defend has 2 waves on a pool of fewer

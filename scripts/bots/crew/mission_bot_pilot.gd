@@ -123,6 +123,7 @@ func _release_controls() -> void:
 			bm.turn_input = 0.0
 			bm.running = false
 			bm.thrust_input = false
+			bm.climb_input = 0.0
 		var br := body.get("rack") as WeaponRack
 		if br != null and is_instance_valid(br):
 			br.set_trigger(false)
@@ -134,6 +135,7 @@ func _release_controls() -> void:
 		mech.turn_input = 0.0
 		mech.running = false
 		mech.thrust_input = false
+		mech.climb_input = 0.0
 	var combat: Node = drive.get("combat") as Node
 	if combat != null and is_instance_valid(combat):
 		var rack: WeaponRack = combat.get("rack") as WeaponRack

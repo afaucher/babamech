@@ -17,7 +17,7 @@ const CRUISE_ALT := 12.0            ## m default travel altitude above deck floo
 const COMBAT_ALT_LOW := 10.0        ## m lower combat hover band
 const COMBAT_ALT_HIGH := 18.0       ## m upper combat hover band
 const CLEAR_VERT := 4.5             ## m vertical clearance kept above crossed building roofs
-const HOVER_RADIUS := 3.5           ## m horizontal safety margin around Wasp's four ducted fans
+const HOVER_RADIUS := 3.5           ## m horizontal safety margin around Wasp's two ducted fans
 const LAND_CLEAR_R := 3.2           ## m clear footprint radius needed to land on mini-legs
 const SHAFT_COST := 26.0            ## m equivalent cost for a vertical shaft transit (preferred over long ramps)
 const RAMP_COST := 42.0             ## m equivalent cost for flying through a ramp slot
@@ -186,6 +186,8 @@ func _build_interdeck_links() -> void:
 				_add_edge(u, v, SHAFT_COST, CRUISE_ALT, "shaft_down")
 				_add_edge(v, u, SHAFT_COST + 4.0, CRUISE_ALT, "shaft_up")
 		elif kind == "ramp":
+			if bool(cn.get("locked", false)):
+				continue
 			var fk := int(cn["from"])
 			var tk := int(cn["to"])
 			if fk < 0 or fk >= n or tk < 0 or tk >= n:

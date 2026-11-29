@@ -13,7 +13,10 @@ extends TestCase
 
 const MECH_R := 2.2
 const MECH_H := 8.0
-const OFF := {"alleys": 0.0, "road_variety": 0.0}
+## The plan before the variety work: no alleys, no stand-alone road forms, and (since 2026-11-28) no gap rule (CityPlan
+## gap_close 0: the 3 - 5 m building gaps R2.30c closes were part of that plan), so the OLD_* pins below still hold.
+const OFF := {"alleys": 0.0, "road_variety": 0.0, "gap_close": 0.0}
+const OFF_SECTION := {"alleys": 0.0, "gap_close": 0.0}
 const FORMS_OFF := {"f_lane": 0.0, "f_pedestrian": 0.0, "f_none": 0.0}
 ## Captured before the variety work (HEAD 948ec3e + lab cameras only).
 const OLD_ALONE := {1: "209989488eaa0e52", 2: "a68346ecb68daa6a", 3: "73fe80791493b23f"}
@@ -38,14 +41,22 @@ const OLD_SECTION := {"1/0": "8abe77db841d1230", "1/1": "a21b670ba7926f74", "1/2
 ## collision without the portal plate) is gone with the portal. Was "4/0" [1634, 2689079825], PRE_PLATE_4_0
 ## [1633, 1580616187], LIVE_COLLISION_4_0 [1642, 1395403234].
 ## Re-pinned 2026-11-27 (40 m spine plan, Missions' SectionPlan: lanes 10 | 14 | 6 | 10, road / tram door gates, ramp slope runs 6 m past the boxes; and CityPlan ramps on the run, Environment). Was "4/0" [1671, 3903235972], LIVE_COLLISION_4_0 [1679, 2482041922].
-const OLD_COLLISION := {"alone/1": [545, 475125853], "4/0": [1697, 2561619783]}
+## Re-pinned 2026-11-28 (visible ramp guards R2.30a, on HEAD b811cdc + that change alone): end pylons 6.8 m (were 6.5 m
+## invisible posts), the mouth guard's end at exactly MOUTH_DROP (was stepped 0.25 m); same shape counts. Was "4/0" [1697,
+## 2561619783], LIVE_COLLISION_4_0 [1709, 1423731005].
+const OLD_COLLISION := {"alone/1": [545, 475125853], "4/0": [1697, 504582041]}
 ## The same decks with the section's DEFAULT road forms (live), alleys off: captured 2026-11-23 (forms live).
 ## Re-captured 2026-11-27 (40 m spine plan, as OLD_SECTION). Was 1/0 05a41d02d7e663dc, 1/1 f94db9991bff3b73, 1/2
 ## 66e58606d4bbe979, 4/0 93d0af293cbfd45c, 4/1 531d6817a20610db, 4/2 7122f53dca9b5d32.
-const LIVE_SECTION := {"1/0": "86966845b2f60509", "1/1": "bcd23b9295a5c6bf", "1/2": "78a93ae3fb780f93",
-		"4/0": "c17589c160591e12", "4/1": "53529bbf2aa9c91c", "4/2": "d91776b81451fe23"}
+## Re-captured 2026-11-28 (building gaps R2.30c, CityPlan._close_gaps: no gap between buildings in [3, 5) m; the OLD_*
+## pins above build with gap_close 0 and hold). Was 1/0 86966845b2f60509, 1/1 bcd23b9295a5c6bf, 1/2 78a93ae3fb780f93,
+## 4/0 c17589c160591e12, 4/1 53529bbf2aa9c91c, 4/2 d91776b81451fe23.
+const LIVE_SECTION := {"1/0": "18ba74ffa6d86aa3", "1/1": "2f3870d7b430195d", "1/2": "bd281a8b9979bfed",
+		"4/0": "11d4d67b765de10f", "4/1": "ab9f76852784c9fb", "4/2": "43f073827f441803"}
 ## Section 4 deck 0, alleys off, forms live: 8 more boxes than OLD_COLLISION["4/0"] (its courts' / bands' raised ground).
-const LIVE_COLLISION_4_0 := [1709, 1423731005]
+## Re-pinned 2026-11-28, two causes in one tree: the visible ramp guards (R2.30a: [1709, 820994112] on HEAD + that alone)
+## and the building gaps (R2.30c: lots and tiers grown to close 3 - 5 m gaps, +20 boxes: more tiers in the rounded pin band).
+const LIVE_COLLISION_4_0 := [1729, 137987438]
 
 
 ## Section seed s with its road forms explicitly off (every segment a street: the plan before part C).
@@ -96,7 +107,7 @@ func _part_a() -> void:
 	for key: String in OLD_SECTION:
 		var sk := key.split("/")
 		# 2026-11-23 (forms live): was SectionPlan.make({"seed": n}) while the defaults were dormant; now explicitly off.
-		eq(CityPlan.for_deck(_sec_off(int(sk[0])), int(sk[1]), {"alleys": 0.0}).checksum(), OLD_SECTION[key],
+		eq(CityPlan.for_deck(_sec_off(int(sk[0])), int(sk[1]), OFF_SECTION).checksum(), OLD_SECTION[key],
 				"A: section %s plan unchanged by the looks pass (alleys off, forms off)" % key)
 		eq(CityPlan.for_deck(SectionPlan.make({"seed": int(sk[0])}), int(sk[1]), {"alleys": 0.0}).checksum(), LIVE_SECTION[key],
 				"A: section %s default plan (forms live, alleys off) as captured" % key)
@@ -111,7 +122,7 @@ func _part_a() -> void:
 	var e := CityDistrict.new()
 	e.with_rig = false
 	add_child(e)
-	e.build_deck(_sec_off(4), 0, {"alleys": 0.0})
+	e.build_deck(_sec_off(4), 0, OFF_SECTION)
 	eq(_col(e), OLD_COLLISION["4/0"], "A: section 4 deck 0 collision unchanged (forms off)")
 	eq(_col(e, true)[2], 2, "A: section 4 deck 0: two tram tunnels, two back plates")
 	e.queue_free()
@@ -372,9 +383,15 @@ func _alley_routes() -> void:
 ## Re-captured 2026-11-27 (apartment corner z-fight): an apartment's base band and first-floor trim band drop their hidden
 ## back faces (CityBuildings._slab `wrapped`), 16 triangles per apartment. Was 1/0 [644636675, 262556], 4/1
 ## [3139878046, 323936]; live 1/0 [1050051597, 265210], 4/1 [1668692573, 326508].
-const DORMANT := {"1/0": [3346690439, 262508], "4/1": [4115937808, 323744]}     ## digest, triangles after parts A + B
+## Re-captured 2026-11-28 (visible ramp guards R2.30a, on HEAD b811cdc + that change alone): end pylons drawn 6.8 m (were
+## 1.3 m blocks), raised mouth parapets over each sinking ramp's first metres (+28 triangles per deck with one). Was 1/0
+## [3346690439, 262508], 4/1 [4115937808, 323744]; live 1/0 [233661903, 265162], 4/1 [3118981663, 326316].
+## Re-captured 2026-11-28 (building gaps R2.30c, on top of the ramp guards' values above): buildings grown to close 3 - 5 m
+## gaps (more facade bays). Was 1/0 [3723147449, 262536], 4/1 [3182994020, 323772]; live 1/0 [1904780814, 265190], 4/1
+## [4231152098, 326344].
+const DORMANT := {"1/0": [1016822755, 263420], "4/1": [108391185, 327072]}     ## digest, triangles after parts A + B
 ## The same decks with the section's default (live) forms: captured 2026-11-23 (forms live; 1/0 has 4 form segments, 4/1 2).
-const LIVE_DRAWN := {"1/0": [233661903, 265162], "4/1": [3118981663, 326316]}
+const LIVE_DRAWN := {"1/0": [2333869399, 266074], "4/1": [2728918501, 329644]}
 
 
 static func _mix(s: int) -> Dictionary:

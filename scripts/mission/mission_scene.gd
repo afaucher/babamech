@@ -73,6 +73,10 @@ static var dev_bot_travel := false
 ## under --run-test (most tests check the scene right after adding it: their solo load stays inside _ready, behind a
 ## screen that never draws) unless a test sets this.
 static var cover_solo := false
+## TEST HOOK (Wasp build steps 2-3, docs/design/wasp-hover.md): a MechCatalog.DRAFT_CHASSIS id ("wasp") makes the solo
+## pilot's own mech that draft chassis (MechSpawn.make(..., drafts = true), its catalog default loadout); "" = the
+## settings / session chassis. Nothing in the game sets it (a draft is not selectable). Read by _make_mech.
+static var draft_chassis := ""
 const COVER_FRAMES := 2
 
 var seed_value := 1
@@ -855,6 +859,7 @@ func floor_radius() -> float:
 func respawn() -> void:
 	mech.global_transform = spawn_xf
 	mech.velocity = Vector3.ZERO
+	mech.set_landed(true)   # a hover chassis starts the respawn on its legs (no effect on a walker)
 	rig.gait.reset([])
 	cam.reset_behind()
 
@@ -1031,6 +1036,11 @@ func _make_mech() -> MechController:
 	var sess := Net.session()
 	var head := sess.head_id if sess != null and sess.head_id != "" else str(st["head"])
 	var chassis := sess.chassis_id if sess != null and sess.chassis_id != "" else str(st["chassis"])
+	if MechCatalog.DRAFT_CHASSIS.has(draft_chassis) or MechCatalog.CHASSIS.has(draft_chassis):   # TEST HOOK (draft_chassis): that chassis, its default loadout
+		var dm := MechSpawn.make(head, draft_chassis, MechCatalog.sanitize_loadout(draft_chassis, {}, true),
+			CombatWorld.local_peer(), "", true)
+		rig = MechSpawn.rig_of(dm)
+		return dm
 	# Paused weapons (no behaviour yet) fly the slot's default instead; MissionCombat reports the swaps.
 	var m := MechSpawn.make(head, chassis, WeaponRegistry.playable_loadout(chassis, st["loadout"] as Dictionary)["loadout"],
 		CombatWorld.local_peer(), sess.accent_id if sess != null and sess.accent_id != "" else str(st["accent"]))
@@ -1168,8 +1178,10 @@ func _build_hud() -> void:
 	layer.add_child(root)
 	_help = Label.new()
 	_help.name = "Help"
-	var n_hp := (MechCatalog.chassis(mech.chassis_id if mech != null else "strider")["hardpoints"] as Array).size()   # Strider 5, Bulwark 4
-	_help.text = "LMB fire   RMB zoom   W/S walk   A/D strafe   Shift run   Space thrust   C view   1-%d weapons   N new city   Tab mouse   F1 help   Esc menu" % n_hp
+	var n_hp := (MechCatalog.entry(mech.chassis_id if mech != null else "strider")["hardpoints"] as Array).size()   # Strider 5, Bulwark 5, Wasp 3
+	var hover := mech != null and mech.hover_mode
+	_help.text = "LMB fire   RMB zoom   W/S %s   A/D strafe   Shift %s   %s   C view   1-%d weapons   N new city   Tab mouse   F1 help   Esc menu" % [
+		"fly" if hover else "walk", "boost" if hover else "run", "Space climb  Ctrl descend" if hover else "Space thrust", n_hp]
 	_help.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)   # the bottom corners belong to the mech HUD
 	_help.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_help.offset_top = 12

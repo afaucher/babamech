@@ -3,6 +3,46 @@
 Feedback the user has given but said **not to start yet**, plus the independent code audit. When the user says go,
 route each item to its owner and move it out of here. Newest batch first.
 
+## 2026-11-28, Wasp playtest 1 (seed 72245, solo, ended on deck 2 at about 13 min): NEXT MILESTONE, not started
+On 2026-11-28 the user said: "resume the work we paused, keeping the new feedback for the next milestone."
+The user: "Generally it worked pretty well. The biggest issue was with the camera and the ceiling and the floatiness
+sometimes fights you." The round's godot.log was rotated away by test runs, so only the net notes timeline survives.
+- **W1.1 Height hold follows the terrain (Mech).** With no climb input, `_step_hover` holds its height above the surface
+  under it, with a 1.2 s look-ahead (`mech_controller.gd` header, line 41). Flying over a building at a 6 m hold climbs
+  over the roof and on into the slab, and it sinks back after: the floatiness. Proposal: hold the height relative to the
+  deck floor, and let an obstacle only push the Wasp to `hover_height` clearance over it, dropping back after.
+- **W1.2 Ceiling margin and camera (Mech, camera).** The hold stops 0.5 m under the slab (`HEAD_MARGIN`), but the chase
+  pivot is about 6 m above the feet, so the boom hits the ceiling and snaps in. Proposal: keep enough headroom for the
+  camera (pivot plus a margin), and near a ceiling ease the boom in and flatten the pitch instead of snapping.
+- **W1.3 Played rounds keep their own log (Engine).** godot.log keeps only 5 files, and test runs push out the user's
+  round. Write each played mission's log, flow and combat lines to its own file that tests don't rotate.
+- **W1.4 Check from the timeline (Missions).** Wave gaps of 66 s, 76 s and 107 s against the 45 s quiet cap, which
+  counts from order to contact, so leftover enemies may explain them. Three `air` drop-ship waves log 0 units: confirm
+  it's only how they're logged.
+- **W1.5 Camera goes through the ceiling (camera, city).** The user: "I think our colliders don't cover all the ceiling,
+  so you wind up penetrating." Audit the deck slab's underside for collision gaps (city/stack slab colliders against the
+  visible mesh: openings, seams, lit panels, beams), and check that the chase camera's ray and shape cast use the mask
+  the slab is on. Fix the colliders so the camera can't see through the ceiling anywhere a mech can reach.
+  This isn't Wasp-only: it also happens when a walker thrusts up to the ceiling, and the Wasp just gets there more
+  often. So it's a general camera and collider bug, not part of the Wasp work.
+- **W1.6 The entry door is too small for the Wasp (Missions, Mech).** The user: "The door you spawn through, the drone
+  fit through only by passing its head through the wall (collider mismatch). We might need one larger cargo door for
+  the entrance and exit." Check the door's collider against its visible frame, and the Wasp's hull against the opening.
+  Proposal to decide: one larger cargo door for the entry and exit bays (the road doors are 12.8×9 m today).
+- **W1.7 Wave bay doors open before the enemies spawn (Missions).** The user: "Sometimes the doors opened before the
+  enemies spawned so they still pop in." Units must exist behind the closed door before it starts to open. Check the
+  timing between the door opening and the squad spawning.
+- **W1.8 A second wave appeared in an open bay (Missions).** The user: "One time it looked like a second round of
+  enemies spawned in the bay while the door was still [open]." Units must never spawn in a bay the player can see into.
+  The timeline shows the same gate reused within about 10 s (d0_gate_s0_2 at 45.7 s and again at 55.8 s, d1_shaft_3
+  at 302 s and 313 s), which is a likely cause.
+- **W1.9 Weapon specs show only while choosing (Engine, hangar).** The user: "ideally we don't show each weapon's specs
+  after selection, just during. That would allow the whole menu to be more compact." Drop the detail line under each
+  loadout slot. Show the full specs inside the weapon picker (per option, or for the highlighted one) while choosing.
+  The panel can then shrink, and 1280×720 may fit without scrolling.
+- Already open from Mech's handoff: no auto-duck at door lintels; the 8 m zone rule (`ZONE_ALT`) is Mech's reading and
+  touches Missions' files, so it needs review; the Wasp HUD, hangar and mission visuals haven't been rendered or reviewed.
+
 ## 2026-11-25, round 2: ROUTED 2026-11-26 (user: "start on the rest of the playtest feedback")
 Every item except R2.8 (door language, waiting on the user) has been sent to its owner session.
 | # | Feedback | Likely owner |

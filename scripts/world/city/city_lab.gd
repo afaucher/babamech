@@ -64,6 +64,7 @@ const PARAMS := [
 	{"id": "downtown", "label": "Downtown zone share (section / stack: 0 = by seed)", "min": 0.0, "max": 1.0},
 	{"id": "alleys", "label": "Alleys: share of eligible blocks", "min": 0.0, "max": 1.0},
 	{"id": "road_variety", "label": "Road forms share (alone; section: option road_forms)", "min": 0.0, "max": 1.0},
+	{"id": "gap_close", "label": "Close 3-5 m building gaps (0: the plan before R2.30c)", "min": 0.0, "max": 1.0},
 ]
 ## Option "road_forms": on (default) the section / stack sites plan the section with the SectionPlan's defaults, whose
 ## road forms are live since 2026-11-23 (the game's look); off plans it with the forms explicitly off (FORMS_OFF).
@@ -71,8 +72,8 @@ const FORMS_OFF := {"f_lane": 0.0, "f_pedestrian": 0.0, "f_none": 0.0}
 const CAMERAS := ["lab", "avenue", "street", "rooftop", "plaza", "pillar", "park", "gate", "props", "ramp", "shaft", "ramp_foot",
 		"ramp_under", "ramp_head", "ramp_cut", "farm_far", "farm_near", "farm_gate", "mission_gate", "mission_bay", "mission_air", "mission_air_farm", "mission_lift", "mission_flag", "mission_flag_far",
 		"mission_asset", "entry_door", "exit_door", "tram_door", "tram_door_s1", "downtown_avenue", "downtown_perch", "downtown_plaza", "downtown_arcade", "downtown_top", "downtown_street",
-		"tint_street", "variety_top", "alley", "alley_top", "alley_pillar", "lane", "pedestrian", "court",
-		"sign_lift", "sign_ramp", "sign_road", "station", "spine_top", "spine_cross", "spine_ramp", "spine_door"]
+		"tint_street", "variety_top", "alley", "alley_top", "alley_pillar", "lane", "pedestrian", "court", "gap_slit", "gap_footpath",
+		"sign_lift", "sign_ramp", "sign_road", "station", "spine_top", "spine_cross", "spine_ramp", "spine_ramp_close", "spine_door"]
 const SETTLE_FRAMES := 8         ## rebuild once the sliders have been still this long
 const DOZER_SPEED := 12.0        ## m/s: a mech's walk
 const DOZER_RADIUS := 1.6
@@ -477,6 +478,11 @@ func _apply_view() -> void:
 				on = vv["district"]
 				eye = vv["eye"]
 				target = vv["target"]
+		"gap_slit", "gap_footpath":     # building gaps (R2.30c): the same spot with gap_close 0 (before) and 1 (after)
+			var gv := _gap_view(str(options["camera"]))
+			if not gv.is_empty():
+				eye = gv["eye"]
+				target = gv["target"]
 		"shaft":       # at the railing of the first open-air shaft, looking down it
 			var found := _first_shaft()
 			if not found.is_empty():
@@ -502,7 +508,7 @@ func _apply_view() -> void:
 					eye = Vector3(float(st["track_x"]) - 14.0, c - 30.0, 6.0)
 					target = Vector3(float(st["x1"]) - 1.0, c + 2.0, 1.5)
 					break
-		"spine_top", "spine_cross", "spine_ramp", "spine_door":     # the spine's markings (city-spine.md section 3)
+		"spine_top", "spine_cross", "spine_ramp", "spine_ramp_close", "spine_door":     # the spine's markings (city-spine.md section 3)
 			var spv := _spine_view(str(options["camera"]))
 			if not spv.is_empty():
 				eye = spv["eye"]
@@ -523,6 +529,7 @@ func _apply_view() -> void:
 ##   spine_top    straight down from 85 m: the junction, its approaches and the ramp mouth (no ceiling, other decks hidden)
 ##   spine_cross  along the spine at the junction from 26 m up, 55 m back
 ##   spine_ramp   the ramp's mouth from beside it, 22 m up
+##   spine_ramp_close  the mouth's end pylons and raised parapet from the service road's approach, at a mech's eye (7 m)
 ##   spine_door   down the main road to the road door in the +s bulkhead (the -s one without it)
 func _spine_view(cam: String) -> Dictionary:
 	var plan := district.plan
@@ -562,6 +569,13 @@ func _spine_view(cam: String) -> Dictionary:
 			var rm := (float(ramp["x0"]) + float(ramp["x1"])) * 0.5
 			var side := signf(cx - rm) if absf(cx - rm) > 0.1 else 1.0
 			return {"eye": Vector3(rm + side * 26.0, js - away * 34.0, 22.0), "target": Vector3(rm, js + away * 10.0, 0.0)}
+		"spine_ramp_close":
+			if ramp.is_empty():
+				return {}
+			var rmc := (float(ramp["x0"]) + float(ramp["x1"])) * 0.5
+			var sidec := signf(cx - rmc) if absf(cx - rmc) > 0.1 else 1.0
+			var es := float(ramp["s_top"]) if ramp["role"] == "top" else float(ramp["s_foot"])
+			return {"eye": Vector3(rmc + sidec * 11.0, es - away * 16.0, 7.0), "target": Vector3(rmc - sidec * 2.0, es + away * 4.0, 2.5)}
 		"spine_door":
 			var av := plan.avenue_x()
 			var walls := CityStreets.end_walls(plan)
@@ -606,6 +620,46 @@ func _probe_shadows() -> void:
 ##   alley_top   from 55 m above beside the first alley's block, looking down at it
 ##   lane / pedestrian   at a mech's eye at the start of the first segment of that form, looking along it
 ##   court       from the crossing at one end of the first superblock court, at a mech's eye, looking into it
+## Cameras gap_slit / gap_footpath (playtest R2.30c, CityPlan._close_gaps) on the deck on show: a ground gap in the band
+## on the plan BEFORE the rule (gap_close 0) that the rule closes to a slit (two buildings joined into a row) / leaves as a
+## footpath, the longest one at least 8 m long; from 30 m up over the street 10 m past the slot's end nearer the block's
+## edge, looking down along it. The spot comes from both plans, so gap_close 0 and 1 frame the same place.
+func _gap_view(cam: String) -> Dictionary:
+	if district == null or district.plan == null:
+		return {}
+	var plan := district.plan
+	var o := _deck_overrides() if plan.section != null else params.duplicate()
+	o["gap_close"] = 0.0
+	var before := CityPlan.for_deck(plan.section, plan.deck, o) if plan.section != null else CityPlan.make(o)
+	o["gap_close"] = 1.0
+	var after := CityPlan.for_deck(plan.section, plan.deck, o) if plan.section != null else CityPlan.make(o)
+	var paths := {}
+	for f: Dictionary in after.footpaths:
+		paths[Vector2i(mini(int(f["a"]), int(f["b"])), maxi(int(f["a"]), int(f["b"])))] = true
+	var best := {}
+	for g: Dictionary in before.building_gaps():
+		if not CityPlan.gap_in_band(g) or float(g["h_lo"]) > CityPlan.STEP_H or float(g["length"]) < 8.0:
+			continue
+		var ba := int(g["a"]["b"])
+		var bb := int(g["b"]["b"])
+		var is_path := paths.has(Vector2i(mini(ba, bb), maxi(ba, bb)))
+		if is_path != (cam == "gap_footpath") or (not best.is_empty() and float(g["length"]) <= float(best["length"])):
+			continue
+		best = g
+	if best.is_empty():
+		return {}
+	var m: Rect2 = best["mouth"]
+	var a := 1 - int(best["axis"])
+	var zone: Rect2 = (before.blocks[int(before.lots[int(before.buildings[int(best["a"]["b"])]["lot"])]["block"])]["rect"] as Rect2).grow(-CityPlan.SIDEWALK)
+	var lo_end := m.position[a] - zone.position[a] < zone.end[a] - m.end[a]
+	var c := m.get_center()
+	var e := c
+	e[a] = (m.position[a] - 10.0) if lo_end else (m.end[a] + 10.0)
+	e[1 - a] += 6.0
+	var eye := Vector3(e.x, e.y, 30.0)
+	return {"eye": eye, "target": _right_of_panel(eye, Vector3(c.x, c.y, 0.0))}
+
+
 func _variety_view(cam: String) -> Dictionary:
 	var list: Array[CityDistrict] = [district]
 	list.append_array(_districts())

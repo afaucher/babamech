@@ -32,6 +32,8 @@ func setup() -> void:
 	var seeds: Array = [int(only)] if only.is_valid_int() else SEEDS
 	for s: int in seeds:
 		await _seed(s)
+	for s: int in REACH_SEEDS:
+		await _reach_seed(s)
 	print("[SiteFit] old rule out of reach: %s" % str(old_fail))
 	print("[SiteFit] moved for fit: %s" % str(moved))
 	for c: String in NOTE_CASES:
@@ -132,6 +134,147 @@ func _seed(seed_n: int) -> void:
 	mw.teardown(false)
 	stack.queue_free()
 	await frames(1)
+
+
+# --- REACH (SiteFit.reachable / reach_mask, Missions R2.29) -------------------------------------------------------------
+# On a stack with no mission: from SiteFit.arrival(plan) on every deck, the Bulwark disc (CityPlan.MECH_R_MAX) reaches the
+# walk-graph node nearest the arrival and most crossings; never the middle of a closed building gap (a footpath or a slit,
+# CityPlan._close_gaps); and it agrees with a PHYSICS flood: on a REACH_CELL grid, a cell is open when a cylinder of that
+# radius from a step over the floor to MECH_TOP + 0.6 touches no collider and a ray down finds the floor (not a hole or a
+# ramp's ribbon), flooded 4-neighbour from the cell nearest the arrival.
+
+const REACH_SEEDS := [1, 2]
+const REACH_CELL := 3.0
+const REACH_AGREE := 0.95        ## share of all cells where REACH and the physics flood agree
+const REACH_AGREE_OPEN := 0.85   ## share of the cells either reaches where both do
+
+
+func _reach_seed(seed_n: int) -> void:
+	var sec := SectionPlan.make({"seed": float(seed_n)})
+	var stack := CityStack.new()
+	add_child(stack)
+	stack.build(sec)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	for k in stack.decks.size():
+		var d: CityDistrict = stack.decks[k]
+		var plan := d.plan
+		var from := SiteFit.arrival(plan)
+		var rm := SiteFit.reach_mask(plan, from)
+		var tag := "REACH seed %d deck %d" % [seed_n, k]
+		check(rm.start >= 0, "%s: the flood starts near the arrival (%.0f, %.0f)" % [tag, from.x, from.y])
+		check(rm == SiteFit.reach_mask(plan, from), "%s: the mask is cached on the plan" % tag)
+		# Roads: the crossing nearest the arrival, and most crossings.
+		var g := CityGraphs.walk_graph(plan)
+		var nodes: Array = g["nodes"]
+		var near := Vector2.INF
+		var got := 0
+		for nd: Vector2 in nodes:
+			if near == Vector2.INF or nd.distance_to(from) < near.distance_to(from):
+				near = nd
+			if rm.has(nd, 2.0):
+				got += 1
+		check(SiteFit.reachable(plan, from, near) or rm.has(near, 2.0), "%s: the crossing nearest the arrival %s is reachable" % [tag, str(near)])
+		check(got >= int(nodes.size() * 0.75), "%s: %d of %d crossings reachable" % [tag, got, nodes.size()])
+		# Closed gaps: never.
+		var closed := 0
+		for gp: Dictionary in plan.building_gaps(CityPlan.GAP_LO):
+			if float(gp["h_lo"]) > CityPlan.STEP_H or float(gp["w_lo"]) >= CityPlan.GAP_LO:
+				continue
+			closed += 1
+			var c: Vector2 = (gp["mouth"] as Rect2).get_center()
+			check(not SiteFit.reachable(plan, from, c), "%s: the closed gap at (%.1f, %.1f), %.2f m, is not reachable" % [tag, c.x, c.y, gp["w_lo"]])
+		for f: Dictionary in plan.footpaths:
+			var c: Vector2 = (f["rect"] as Rect2).get_center()
+			check(not SiteFit.reachable(plan, from, c, CityPlan.MECH_R), "%s: footpath at (%.1f, %.1f) not reachable even for a Strider" % [tag, c.x, c.y])
+		# The physics flood.
+		var phys := _phys_flood(d, from, CityPlan.MECH_R_MAX)
+		var nx := int(ceilf(plan.extent.size.x / REACH_CELL))
+		var agree := 0
+		var both := 0
+		var either := 0
+		var miss := []
+		for c in phys.size():
+			var pt := plan.extent.position + Vector2(float(c % nx) + 0.5, float(c / nx) + 0.5) * REACH_CELL
+			var a := rm.has(pt)
+			var b := phys[c] == 1
+			if a == b:
+				agree += 1
+			elif miss.size() < 6:
+				miss.append("(%.0f, %.0f) reach %s physics %s" % [pt.x, pt.y, a, b])
+			if a or b:
+				either += 1
+			if a and b:
+				both += 1
+		var share := float(agree) / float(maxi(phys.size(), 1))
+		var share_open := float(both) / float(maxi(either, 1))
+		print("[SiteFit] %s: %d closed gaps, %d footpaths; agrees with physics on %.3f of cells, %.3f of reached ones; e.g. %s" % [
+				tag, closed, plan.footpaths.size(), share, share_open, str(miss)])
+		check(share >= REACH_AGREE, "%s: REACH agrees with the physics flood on %.3f of cells" % [tag, share])
+		check(share_open >= REACH_AGREE_OPEN, "%s: REACH agrees with the physics flood on %.3f of reached cells" % [tag, share_open])
+	stack.queue_free()
+	await frames(1)
+
+
+## The physics flood of district d for a cylinder of radius r (see the section head): 1 per reached REACH_CELL cell.
+func _phys_flood(d: CityDistrict, from: Vector2, r: float) -> PackedByteArray:
+	var plan := d.plan
+	var e := plan.extent
+	var nx := int(ceilf(e.size.x / REACH_CELL))
+	var ns := int(ceilf(e.size.y / REACH_CELL))
+	var space := d.get_world_3d().direct_space_state
+	var cyl := CylinderShape3D.new()
+	var lo := CityPlan.STEP_H + CityPlan.CURB_H + 0.1
+	var hi := CityPlan.MECH_TOP + 0.6
+	cyl.radius = r
+	cyl.height = hi - lo
+	var q := PhysicsShapeQueryParameters3D.new()
+	q.shape = cyl
+	var open := PackedByteArray()
+	open.resize(nx * ns)
+	for j in ns:
+		for i in nx:
+			var x := e.position.x + (float(i) + 0.5) * REACH_CELL
+			var s := e.position.y + (float(j) + 0.5) * REACH_CELL
+			var basis := CityGeo.frame_basis(d.ring, s)
+			q.transform = d.global_transform * Transform3D(basis, d.ring.arc_to_world(x, s, (lo + hi) * 0.5))
+			if not space.intersect_shape(q, 1).is_empty():
+				continue
+			var ray := PhysicsRayQueryParameters3D.create(d.global_transform * d.ring.arc_to_world(x, s, 3.0),
+					d.global_transform * d.ring.arc_to_world(x, s, -2.0))
+			var hit := space.intersect_ray(ray)
+			if hit.is_empty():
+				continue
+			var hz := d.ring.world_to_arc(d.global_transform.affine_inverse() * (hit["position"] as Vector3)).z
+			if hz < -0.15 or hz > CityPlan.CURB_H + 0.3:
+				continue
+			open[j * nx + i] = 1
+	var out := PackedByteArray()
+	out.resize(nx * ns)
+	var start := -1
+	var best := INF
+	for c in open.size():
+		if open[c] == 0:
+			continue
+		var pt := e.position + Vector2(float(c % nx) + 0.5, float(c / nx) + 0.5) * REACH_CELL
+		if pt.distance_to(from) < best:
+			best = pt.distance_to(from)
+			start = c
+	if start < 0 or best > SiteFit.REACH_SNAP + REACH_CELL:
+		return out
+	var queue := PackedInt32Array([start])
+	out[start] = 1
+	var head := 0
+	while head < queue.size():
+		var c := queue[head]
+		head += 1
+		var i := c % nx
+		for nb: int in [c - 1 if i > 0 else -1, c + 1 if i < nx - 1 else -1, c - nx, c + nx]:
+			if nb < 0 or nb >= out.size() or out[nb] == 1 or open[nb] == 0:
+				continue
+			out[nb] = 1
+			queue.append(nb)
+	return out
 
 
 # --- The independent flood ---------------------------------------------------------------------------------------------

@@ -8,6 +8,9 @@ const PATH := "user://test_layout_settings.cfg"
 ## Window shapes to lay out at: the project size, 4:3 (the canvas grows taller under stretch "expand") and ultrawide
 ## (wider). Same-aspect sizes scale to the same 1600x900 canvas, so only the shape matters.
 const SIZES := [Vector2i(1600, 900), Vector2i(1024, 768), Vector2i(2560, 1080)]
+## The menu's fit checks run at these too (_menu_fit, hangar rescale): small, 16:9 up to 4K, and ultrawide.
+const MENU_SIZES := [Vector2i(1600, 900), Vector2i(1024, 768), Vector2i(2560, 1080), Vector2i(1280, 720),
+	Vector2i(1366, 768), Vector2i(1920, 1080), Vector2i(2560, 1440), Vector2i(3840, 2160), Vector2i(3440, 1440)]
 
 var lc: LayoutCheck
 
@@ -25,7 +28,10 @@ func setup() -> void:
 		await _lab(sz)
 		await _hud(sz)
 		await _hud_bulwark(sz)
+		await _hud_wasp(sz)
 		await _loading(sz)
+	for sz: Vector2i in MENU_SIZES:
+		await _menu_fit(sz)
 	get_tree().root.size = SIZES[0]
 	await _world_aim_skips_equipment()
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(PATH))
@@ -225,6 +231,60 @@ func _hud(sz: Vector2i) -> void:
 		hud.demo = true
 		await _downed_hud(hud, mh, tag)
 		await _long_panel(hud, mh, tag)
+	hud.queue_free()
+	await frames(1)
+
+
+## The mech HUD for a Wasp pilot (demo_chassis "wasp", a draft: docs/design/wasp-hover.md): three weapon rows keyed 1-3
+## with the Wasp's short labels (L STUB / R STUB / CHIN on the wire's side_l / side_r / belly), every row on screen and
+## clear of the status corner, the diagram drawing the Wasp with its two fans as the leg zones (leg_l / leg_r), no
+## Strider shoulder / back zone, every zone inside the status panel.
+func _hud_wasp(sz: Vector2i) -> void:
+	var hud := MechHud.new()
+	hud.demo = true
+	hud.demo_chassis = "wasp"
+	add_child(hud)
+	await frames(3)
+	var tag := "hud(wasp)@%dx%d" % [sz.x, sz.y]
+	lc.fills_screen(hud.root, tag + " root")
+	lc.on_screen(hud.status_panel, tag + " status (heat + damage)", MechHud.STATUS_SIZE, 1.0)
+	eq(hud.rows.size(), 3, tag + ": one row per Wasp hardpoint")
+	var keys: Array = hud.slots().map(func(s: Dictionary) -> int: return int(s["slot"]))
+	eq(keys, [1, 2, 3], tag + ": keys 1-3")
+	for s: Dictionary in hud.slots():
+		eq(int(s["slot"]), MechCatalog.slot_key("wasp", str(s["hardpoint"])), tag + ": row key = the catalog slot key")
+	var labels: Array = hud.slots().map(func(s: Dictionary) -> String: return MechHud.mount_short("wasp", str(s["hardpoint"])))
+	eq(labels, ["L STUB", "R STUB", "CHIN"], tag + ": the Wasp's own short labels")
+	for r: Control in hud.rows:
+		lc.on_screen(r, "%s weapon row %s" % [tag, r.name], MechHud.ROW_SIZE, 1.0)
+	check(not hud.status_panel.get_global_rect().intersects(hud.weapon_panel.get_global_rect()),
+		tag + ": the status and weapon corners don't overlap")
+	eq(hud.status_diagram.chassis, "wasp", tag + ": the diagram draws the Wasp")
+	var panel := hud.status_panel.size
+	var z := MechDiagram.zones(hud.status_diagram.view, hud.status_diagram.style, hud.status_diagram.mounted, panel,
+		hud.status_diagram.head, "wasp")
+	for id: String in MechDiagram.component_ids({}, "wasp"):
+		check(z.has(id) and (z[id] as Array).size() > 0, tag + ": the diagram has a %s zone" % id)
+	for id: String in ["shoulder_l", "shoulder_r", "back"]:
+		check(not z.has(id), tag + ": no Strider %s zone on the Wasp" % id)
+	# The fan zones sit out to the sides and high (the duct rings), not under the hull like legs.
+	if z.has("leg_l") and z.has("leg_r") and z.has("torso"):
+		var tb := MechDiagram._bounds(z["torso"])
+		var lb := MechDiagram._bounds(z["leg_l"])
+		var rb := MechDiagram._bounds(z["leg_r"])
+		check(lb.get_center().x < tb.get_center().x and rb.get_center().x > tb.get_center().x, tag + ": the fans either side of the hull")
+		check(lb.get_center().y < tb.get_center().y and rb.get_center().y < tb.get_center().y, tag + ": the fans above the hull's middle")
+	eq(MechCatalog.component_label("wasp", "leg_l"), "Left fan", tag + ": leg_l is the Left fan")
+	eq(MechCatalog.component_label("wasp", "leg_r"), "Right fan", tag + ": leg_r is the Right fan")
+	eq(MechCatalog.component_label("wasp", "belly"), "Chin turret", tag + ": belly is the chin turret")
+	eq(MechCatalog.component_label("strider", "leg_l"), "Left leg", tag + ": the Strider's leg_l is a leg")
+	var box := Rect2(Vector2.ZERO, panel).grow(0.5)
+	var inside := true
+	for id: String in z:
+		for p: PackedVector2Array in z[id]:
+			for q in p:
+				inside = inside and box.has_point(q)
+	check(inside, tag + ": every diagram zone is inside the status panel")
 	hud.queue_free()
 	await frames(1)
 
@@ -429,7 +489,7 @@ func _menu(sz: Vector2i) -> void:
 	lc.fills_screen(fe, tag + " root")
 	var left := fe.footer.get_parent().get_parent().get_parent() as Control   # PanelContainer > Margin > column > footer
 	lc.full_height(left, tag + " left panel")
-	lc.at_least(left, Vector2(520, 0), tag + " left panel")
+	lc.at_least(left, Vector2(FrontEnd.PANEL_FLOOR, 0), tag + " left panel")
 	lc.at_least(fe.stage, Vector2(200, 200), tag + " mech preview")
 	check(fe.stage.get_global_rect().end.x >= lc.screen(fe).end.x - 1.0, "%s: the preview reaches the right edge" % tag)
 	lc.all_controls_sane(fe, tag)
@@ -471,13 +531,178 @@ func _menu(sz: Vector2i) -> void:
 	await frames(2)
 	for b: Button in [fe.btn_launch, fe.btn_leave]:
 		lc.on_screen(b, "%s hangar footer '%s' (no scrolling)" % [tag, b.text], Vector2(100, 40), 1.0)
-		check(b.get_parent() == fe.footer, "%s: '%s' sits in the pinned footer" % [tag, b.text])
+		check(fe.footer.is_ancestor_of(b), "%s: '%s' sits in the pinned footer" % [tag, b.text])
 	fe.note = ""
 	await _hangar_bots(fe, tag)
 	await _debrief(fe, left, tag)
 	await _invite_prompt(fe, tag)
 	fe.queue_free()
 	await frames(1)
+
+
+## The menu's screens at more window sizes (hangar rescale): 1280x720 and 1366x768 (the canvas is the window: UI scale
+## floor 1), 1920x1080, 2560x1440 and 3840x2160 (the base, scaled up), 3440x1440 (ultrawide). Per screen: the panel and
+## footer fill their place, siblings don't overlap, every text fits its box, nothing is off screen, text >= 15 px on
+## screen. The hangar with a hosted crew and two bots (Add bot / skill / Remove), both chassis' loadouts, the debrief.
+func _menu_fit(sz: Vector2i) -> void:
+	get_tree().root.size = sz
+	await frames(2)
+	var fe := (load(Boot.MENU_SCENE) as PackedScene).instantiate() as FrontEnd
+	add_child(fe)
+	await frames(3)
+	var tag := "fit@%dx%d" % [sz.x, sz.y]
+	var scale := UiScale.current(get_tree().root)
+	print("%s: canvas %s, UI scale %.2f, panel %.0f" % [tag, get_tree().root.get_visible_rect().size, scale, fe.left_panel.size.x])
+	check(scale >= UiScale.MENU_FLOOR - 0.001, "%s: the menu's UI scale is at least %.1f (%.2f)" % [tag, UiScale.MENU_FLOOR, scale])
+	lc.fills_screen(fe, tag + " root")
+	lc.full_height(fe.left_panel, tag + " menu panel")
+	for s: String in ["main", "settings", "hangar"]:
+		fe.show_screen(s)
+		await frames(2)
+		await _screen_fits(fe, "%s %s" % [tag, s])
+		_no_scroll(fe, sz, "%s %s" % [tag, s])
+	check(Session.host_enet(test_port(24712)), tag + ": hosts a crew")
+	await frames(2)
+	Session.add_bot("average")
+	Session.add_bot("veteran")
+	Session.add_bot("brawler")   # a full crew of four: the longest crew list
+	for ch: String in MechCatalog.CHASSIS_ORDER:   # every selectable chassis (a new one is checked without a change here)
+		fe._set_chassis(ch)
+		fe.show_screen("hangar")
+		await frames(2)
+		await _screen_fits(fe, "%s hangar crew %s" % [tag, ch])
+		_no_scroll(fe, sz, "%s hangar crew of 4, %s" % [tag, ch])
+		lc.on_screen(fe.btn_add_bot, tag + " Add bot")
+		for id: int in fe.bot_remove:
+			await _reachable(fe.bot_remove[id], "%s Remove bot %d" % [tag, id])
+	fe._set_chassis("strider")
+	NetMission.last_debrief = NetMission.clean_debrief(DebriefStats.stub(Session.crew()))
+	fe.show_screen("debrief")
+	await frames(3)
+	var b := fe.debrief_board
+	lc.on_screen(b, tag + " debrief board", Vector2(300, 300), 1.0)
+	check(not b.get_global_rect().intersects(fe.footer.get_global_rect()), tag + ": the board is clear of the footer (Next)")
+	_fits(b, tag + " debrief board", true)
+	_fonts(b, tag + " debrief board")
+	_no_overlap(b, tag + " debrief board")
+	lc.on_screen(fe.btn_next, tag + " Next", Vector2(100, 40), 1.0)
+	_no_scroll(fe, sz, tag + " debrief")
+	NetMission.clear_debrief()
+	fe.show_screen("hangar")
+	Session.leave()
+	await frames(2)
+	fe.queue_free()
+	await frames(2)
+
+
+## 16:9 from 1600x900 up and ultrawide: the menu panel never needs its scroll bar (the user: "Why do we still scroll at
+## 4k?"). 1280x720, 1366x768 and 4:3 may scroll (one column, less room).
+const NO_SCROLL := [Vector2i(1600, 900), Vector2i(1920, 1080), Vector2i(2560, 1440), Vector2i(3840, 2160), Vector2i(2560, 1080),
+	Vector2i(3440, 1440)]
+
+
+func _no_scroll(fe: FrontEnd, sz: Vector2i, tag: String) -> void:
+	if not (sz in NO_SCROLL):
+		return
+	var sc := fe.panel_box.get_parent() as ScrollContainer
+	var need := fe.panel_box.get_combined_minimum_size().y
+	check(need <= sc.size.y + 0.5, "%s: no scrolling (content %.0f px, room %.0f px)" % [tag, need, sc.size.y])
+
+
+## One menu screen fits: the panel content and footer have no overlapping siblings, every text fits its box (scrolled to
+## when below the fold), the footer is on screen, every text is >= 15 px on screen.
+func _screen_fits(fe: FrontEnd, tag: String) -> void:
+	_no_overlap(fe.panel_box, tag + " panel")
+	_no_overlap(fe.footer, tag + " footer")
+	_fits(fe.panel_box, tag + " panel")
+	_fits(fe.footer, tag + " footer")
+	_fonts(fe.panel_box, tag + " panel")
+	_fonts(fe.footer, tag + " footer")
+	if fe.footer.get_child_count() > 0:
+		lc.on_screen(fe.footer, tag + " footer", Vector2(100, 40), 1.0)
+	for c: Node in fe.footer.find_children("*", "Button", true, false):
+		lc.on_screen(c as Control, "%s footer '%s'" % [tag, (c as Button).text], Vector2(60, 36), 1.0)
+	check(fe.left_panel.get_global_rect().end.x <= fe.stage.get_global_rect().position.x + 1.0, tag + ": the panel and the bay don't overlap")
+
+
+## No two visible children of any container under `root` overlap (laid-out siblings only; a 0.5 px tolerance).
+func _no_overlap(root: Control, tag: String) -> void:
+	var bad: Array = []
+	for n: Node in [root] + root.find_children("*", "Container", true, false):
+		if not (n is Container) or not (n as Control).is_visible_in_tree() or n is ScrollContainer:
+			continue
+		var kids: Array = (n as Node).get_children().filter(func(k: Node) -> bool:
+			return k is Control and (k as Control).visible and not (k as Control).top_level)
+		for i in kids.size():
+			var a := (kids[i] as Control).get_global_rect().grow(-0.5)
+			for j in range(i + 1, kids.size()):
+				if a.intersects((kids[j] as Control).get_global_rect().grow(-0.5)):
+					bad.append("%s/%s x %s" % [n.name, (kids[i] as Node).name, (kids[j] as Node).name])
+	check(bad.is_empty(), "%s: no overlapping siblings %s" % [tag, bad.slice(0, 6)])
+
+
+## Every visible Label / Button / OptionButton under `root` shows its whole text: one-line text is no wider than its
+## box, wrapped text shows every line, an option button fits its LONGEST item (any pick must read). `names_ok`: pilot
+## names (user text, max 24 chars) may wrap to two lines and then end in an ellipsis on the debrief board.
+func _fits(root: Control, tag: String, names_ok: bool = false) -> void:
+	var bad: Array = []
+	for n: Node in root.find_children("*", "Control", true, false):
+		var c := n as Control
+		if not c.is_visible_in_tree():
+			continue
+		var font := c.get_theme_font("font")
+		var fs := c.get_theme_font_size("font_size")
+		if c is Label:
+			var l := c as Label
+			if l.text == "" or (names_ok and str(l.name).begins_with("Pilot_") or names_ok and str(l.name).begins_with("Bot_")):
+				continue
+			if l.autowrap_mode != TextServer.AUTOWRAP_OFF:
+				if l.get_visible_line_count() < l.get_line_count():
+					bad.append("'%s' shows %d of %d lines" % [l.text.left(30), l.get_visible_line_count(), l.get_line_count()])
+				continue
+			for line: String in l.text.split("\n"):
+				var w := font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+				if w > l.size.x + 1.0:
+					bad.append("'%s' %.0f > %.0f px" % [line.left(30), w, l.size.x])
+		elif c is OptionButton:
+			var o := c as OptionButton
+			var sb := o.get_theme_stylebox("normal")
+			var arrow := o.get_theme_icon("arrow")
+			var room: float = o.size.x - (sb.get_minimum_size().x if sb != null else 0.0) - (arrow.get_width() if arrow != null else 0.0) \
+				- o.get_theme_constant("arrow_margin") - o.get_theme_constant("h_separation")
+			for i in o.item_count:
+				var w := font.get_string_size(o.get_item_text(i), HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+				if w > room + 1.0:
+					bad.append("option '%s' %.0f > %.0f px" % [o.get_item_text(i).left(36), w, room])
+		elif c is Button and (c as Button).text != "":
+			var bt := c as Button
+			var sb2 := bt.get_theme_stylebox("normal")
+			var icon_w := float(bt.icon.get_width()) if bt.icon != null else 0.0
+			if bt is CheckBox:
+				var ic := bt.get_theme_icon("checked")
+				icon_w = float(ic.get_width()) + bt.get_theme_constant("h_separation") if ic != null else 0.0
+			var w2: float = font.get_string_size(bt.text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x + icon_w \
+				+ (sb2.get_minimum_size().x if sb2 != null else 0.0)
+			if w2 > bt.size.x + 1.0:
+				bad.append("button '%s' %.0f > %.0f px" % [bt.text.left(30), w2, bt.size.x])
+	check(bad.is_empty(), "%s: every text fits its box %s" % [tag, bad.slice(0, 8)])
+
+
+## Every text under `root` draws at >= 15 px on screen (its font size x the window's UI scale).
+func _fonts(root: Control, tag: String) -> void:
+	var scale := UiScale.current(get_tree().root)
+	var small: Array = []
+	for n: Node in root.find_children("*", "Control", true, false):
+		var c := n as Control
+		if not c.is_visible_in_tree() or not (c is Label or c is Button or c is LineEdit):
+			continue
+		var txt: String = (c as Label).text if c is Label else ((c as LineEdit).text if c is LineEdit else (c as Button).text)
+		if txt == "" and not (c is LineEdit):
+			continue
+		var px := c.get_theme_font_size("font_size") * scale
+		if px < 15.0 - 0.01:
+			small.append("'%s' %.1f px" % [txt.left(20), px])
+	check(small.is_empty(), "%s: text >= 15 px on screen %s" % [tag, small.slice(0, 6)])
 
 
 ## Every label in the menu panel is at least FrontEnd.NOTE_FONT (R2.16: readable at 1080p / 1440p).
@@ -507,18 +732,23 @@ func _debrief(fe: FrontEnd, left: Control, tag: String) -> void:
 		if not check(b != null and b.is_visible_in_tree(), t + ": the board shows"):
 			return
 		lc.on_screen(b, t + " board", Vector2(400, 300), 1.0)
-		check(b.get_global_rect().position.x >= left.get_global_rect().end.x, t + ": the board is right of the menu panel")
-		check(fe.stage.get_global_rect().encloses(b.get_global_rect()), t + ": the board stands over the bay")
+		if fe.panel_box.visible:   # room beside the panel: over the bay
+			check(b.get_global_rect().position.x >= left.get_global_rect().end.x, t + ": the board is right of the menu panel")
+			check(fe.stage.get_global_rect().encloses(b.get_global_rect()), t + ": the board stands over the bay")
+		else:   # too narrow beside the panel: across the screen, above the footer
+			check(not b.get_global_rect().intersects(fe.footer.get_global_rect()), t + ": the wide board is clear of the footer")
+		_fits(b, t + " board", true)
+		_fonts(b, t + " board")
 		eq(b.name_labels.size(), 4, t + ": a name per pilot across the top")
 		for l: Label in b.name_labels:
-			lc.on_screen(l, "%s name %s" % [t, l.name], Vector2(DebriefBoard.PILOT_W, DebriefBoard.ROW_H), 1.0)
+			lc.on_screen(l, "%s name %s" % [t, l.name], Vector2(b.pilot_w, b.row_h), 1.0)
 		for r: int in b.cells.size():
 			for l: Label in b.cells[r]:
-				lc.on_screen(l, "%s cell %d" % [t, r], Vector2(DebriefBoard.PILOT_W, DebriefBoard.ROW_H), 1.0)
+				lc.on_screen(l, "%s cell %d" % [t, r], Vector2(b.pilot_w, b.row_h), 1.0)
 		for l: Label in b.row_labels:
-			lc.on_screen(l, "%s row %s" % [t, l.text], Vector2(DebriefBoard.LABEL_W, DebriefBoard.ROW_H), 1.0)
+			lc.on_screen(l, "%s row %s" % [t, l.text], Vector2(b.label_w, b.row_h), 1.0)
 		lc.on_screen(fe.btn_next, t + " Next", Vector2(100, 40), 1.0)
-		check(fe.btn_next.get_parent() == fe.footer, t + ": Next sits in the pinned footer")
+		check(fe.footer.is_ancestor_of(fe.btn_next), t + ": Next sits in the pinned footer")
 		_readable(fe, t)
 	fe.btn_next.pressed.emit()
 	await frames(2)

@@ -38,6 +38,9 @@ const ROW_GAP := 6.0
 const CREW_GAP := 8.0               ## between the crew panel's last card and the status panel
 const MOUNT_SHORT := {"side_l": "L SIDE", "side_r": "R SIDE", "shoulder_l": "L SHLDR", "shoulder_r": "R SHLDR", "back": "BACK",
 	"back_l": "L BACK", "back_r": "R BACK", "belly": "BELLY"}
+## Per-chassis short labels over MOUNT_SHORT: the Wasp's hardpoints use the wire's ids (side_l / side_r / belly) with its own
+## names (the stubs and the chin turret; MechCatalog labels "Left stub", "Right stub", "Chin turret").
+const CHASSIS_MOUNT_SHORT := {"wasp": {"side_l": "L STUB", "side_r": "R STUB", "belly": "CHIN"}}
 const PIPS := 4
 const DIAGRAM_VIEW := "front"       ## the damage diagram (docs/design/hud/grid_hud_diagram_r1.png, pick 3)
 const DIAGRAM_STYLE := "schematic"
@@ -48,7 +51,8 @@ var camera: Camera3D
 var drive: Node                     ## a MissionScene: mech / rack / camera are looked up from it until found
 var component_source: Callable      ## () -> {component id: health 0..1}; S5 replaces the stub
 var demo := false
-var demo_chassis := "strider"       ## the demo's chassis (layout tests, shots): "bulwark" shows its four rows and diagram
+var demo_chassis := "strider"       ## the demo's chassis (layout tests, shots): "bulwark" shows its rows and diagram,
+                                    ## "wasp" its three rows and its fans in the leg slots
 
 var root: Control
 var aim_view: Control               ## screen-centre look reticle (full screen; 3D tracking dots live in WorldAimMarkers)
@@ -235,7 +239,7 @@ func _find_sources() -> void:
 ## The rack's rows, read once per frame (WeaponRack.slots builds them, ~0.1 ms; the HUD asks ~10 times a frame).
 func slots() -> Array:
 	if demo:
-		return DEMO_SLOTS_BULWARK if demo_chassis == "bulwark" else DEMO_SLOTS
+		return DEMO_SLOTS_BULWARK if demo_chassis == "bulwark" else (DEMO_SLOTS_WASP if demo_chassis == "wasp" else DEMO_SLOTS)
 	if rack != null:
 		var f := Engine.get_process_frames()
 		if f != _slots_frame or rack != _slots_rack:
@@ -256,12 +260,14 @@ func heat() -> Dictionary:
 	return {"heat": 0.0, "cap": 100.0, "fraction": 0.0, "shutdown": false}
 
 
-## The mech's state line: "" | THRUST | EMERGENCY BURN | SHUTDOWN | REBOOTING.
+## The mech's state line: "" | THRUST | EMERGENCY BURN | SHUTDOWN | REBOOTING; a hover chassis: LANDED on its legs.
 func mech_state() -> String:
 	if demo or mech == null:
 		return "THRUST" if demo else ""
 	if mech.shutdown:
 		return "REBOOTING" if mech.is_rebooting() else "SHUTDOWN"
+	if mech.hover_mode:
+		return "LANDED" if mech.grounded() else ""
 	if mech.emergency:
 		return "EMERGENCY BURN"
 	return "THRUST" if mech.thrusting else ""
@@ -311,8 +317,9 @@ func components() -> Dictionary:
 		src = component_source.call()
 	elif demo:
 		# shoulder_l (the mounted rocket pod) destroyed: the demo shows a destroyed part (dark, red outline, no cross: R2.14).
-		src = {"leg_l": 0.45, "shoulder_l": 0.0, "shoulder_r": 0.0, "side_r": 0.8} if demo_chassis != "bulwark" \
-			else {"leg_l": 0.45, "back_l": 0.25, "side_r": 0.8, "torso": 0.6}
+		src = {"leg_l": 0.45, "shoulder_l": 0.0, "shoulder_r": 0.0, "side_r": 0.8} if demo_chassis == "strider" \
+			else ({"leg_l": 0.45, "back_l": 0.25, "side_r": 0.8, "torso": 0.6} if demo_chassis == "bulwark" \
+			else {"leg_r": 0.5, "belly": 0.0, "torso": 0.7})
 	elif mech != null and "components" in mech:
 		src = mech.get("components")
 	if src is Dictionary:
@@ -456,7 +463,7 @@ func _draw_row(c: Control, i: int) -> void:
 	_text(c, Vector2(key.position.x, key.position.y + key.size.y * 0.5 + 6), key.size.x, str(int(s["slot"])), 17,
 		Color(0.02, 0.08, 0.1) if on else Color(CYAN, a))
 	var x := key.end.x + 10.0
-	var mount := str(MOUNT_SHORT.get(str(s["hardpoint"]), str(s["hardpoint"]).to_upper()))
+	var mount := mount_short(chassis_id(), str(s["hardpoint"]))
 	if empty:
 		_text(c, Vector2(x, 21), 200, "-- empty --", 14, Color(DIM, a), HORIZONTAL_ALIGNMENT_LEFT)
 		_text(c, Vector2(x, 37), 200, mount, 11, Color(DIM, a), HORIZONTAL_ALIGNMENT_LEFT)
@@ -580,6 +587,12 @@ func _text(c: Control, pos: Vector2, width: float, t: String, size_: int, col: C
 	c.draw_string(_font, pos, t, align, width, size_, col)
 
 
+## The weapon row's short hardpoint label for chassis `ch` (CHASSIS_MOUNT_SHORT over MOUNT_SHORT; the id upper-cased).
+static func mount_short(ch: String, hp_id: String) -> String:
+	var over: Dictionary = CHASSIS_MOUNT_SHORT.get(ch, {})
+	return str(over.get(hp_id, MOUNT_SHORT.get(hp_id, hp_id.to_upper())))
+
+
 static func _num(v: float) -> String:
 	return str(roundi(v)) if absf(v - roundf(v)) < 0.05 else "%.1f" % v
 
@@ -619,6 +632,18 @@ const DEMO_SLOTS_BULWARK := [
 		"ready": 1.0, "reloading": false, "heat_per_shot": 15.0, "blocked": false, "in_range": false, "hold": "",
 		"built": true, "designating": false, "on_target": false, "equipment": true, "passive": false, "active_left": 0.0,
 		"hint": "PRESS 4"},
+]
+## The Wasp demo (demo_chassis "wasp"): its three light guns, keys 1-3 (the stubs and the chin turret; the chin destroyed).
+const DEMO_SLOTS_WASP := [
+	{"slot": 1, "hardpoint": "side_l", "weapon": "laser", "name": "Side Laser", "enabled": true, "ammo": -1, "ammo_max": -1,
+		"ready": 1.0, "reloading": false, "heat_per_shot": 9.0, "blocked": false, "in_range": true, "hold": "", "built": true,
+		"designating": false},
+	{"slot": 2, "hardpoint": "side_r", "weapon": "swivel", "name": "Swivel Boom", "enabled": true, "ammo": -1, "ammo_max": -1,
+		"ready": 0.6, "reloading": false, "heat_per_shot": 1.0, "blocked": false, "in_range": true, "hold": "", "built": true,
+		"designating": false},
+	{"slot": 3, "hardpoint": "belly", "weapon": "gatling", "name": "Rotary Gatling", "enabled": false, "ammo": -1, "ammo_max": -1,
+		"ready": 0.0, "reloading": false, "heat_per_shot": 0.45, "blocked": false, "in_range": true, "hold": "DESTROYED",
+		"built": true, "designating": false, "usable": false},
 ]
 ## Demo muzzle positions in screen space, relative to the centre (at 1600x900): the mech below the crosshair.
 const DEMO_MUZZLES := [Vector2(-70, 210), Vector2(70, 210), Vector2(-55, 120), Vector2(55, 120), Vector2(0, 110)]

@@ -72,6 +72,7 @@ func respawn() -> void:
 		return
 	mech.global_transform = spawn
 	mech.velocity = Vector3.ZERO
+	mech.set_landed(true)   # a hover chassis (the Wasp) respawns on its legs; no effect on a walker
 	if rig != null:
 		rig.gait.reset([])
 

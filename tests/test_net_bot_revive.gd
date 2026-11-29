@@ -10,7 +10,7 @@ extends NetTest
 const PEERS := 1
 const LINKS := ["off"]
 const NET_TIMEOUT := 200   # test_runner reads this literal
-const SEED := 19
+const SEED := 40
 const REVIVE_TIMEOUT := 60.0
 
 var td: MissionScene

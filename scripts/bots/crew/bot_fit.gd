@@ -18,11 +18,11 @@ const WIDTH_MAX := 30.0      ## m each way a width ray looks at most
 
 
 static func radius_of(chassis: String) -> float:
-	return float(MechCatalog.movement(chassis)["capsule_radius"])
+	return float(MechCatalog.movement(chassis, true)["capsule_radius"])
 
 
 static func height_of(chassis: String) -> float:
-	return float(MechCatalog.movement(chassis)["capsule_height"])
+	return float(MechCatalog.movement(chassis, true)["capsule_height"])
 
 
 ## True when the capsule (radius r, height h) standing at arc (x, s) of `ring`, bottom `h0 + LIFT` above the floor, touches

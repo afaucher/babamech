@@ -630,7 +630,7 @@ portal, its charging frame, its energy curtain (`MissionPortal`) and `portal_eve
 - Every road door looks the same, whatever its role (no lamps, no marking; siren and lamps only while the leaves open).
   Without a mission a road door is the baked shut leaf (solid).
 - **Entry / exit doors** (`MissionWorld.ENTRY_ID` "door_entry", `EXIT_ID` "door_exit"): MissionGateDoor with the
-  standard staging bay (20 m usable, 26 m deep, roof, sealed 1.2 m plates) closed at the back by the static inner blast
+  standard staging bay (20 m usable, 26 m deep; the entry bay 32 x 30 m since R2.31; roof, sealed 1.2 m plates) closed at the back by the static inner blast
   door (the docking side, not built). `entry_door()` / `exit_door()` return `source_bay(id)` + `id`; ordinary door ids
   for `open_source` / `hold_source` / `shut_source` (closes without sealing) / `close_source` / `source_state`. Never wave
   sources (`find_gate` and `stand_in_plan` skip gates with a role). The entry door opens at setup time 0 and stays open
@@ -639,9 +639,16 @@ portal, its charging frame, its energy curtain (`MissionPortal`) and `portal_eve
   kept; `source_bay().offset`), the two frames meet as one pier between the openings (`door_fit`: reach_lo / reach_hi),
   the sign pier stands on the free side, and where a leaf's pocket would cross the tram opening both leaves slide to the
   other side (the far leaf steps back and runs behind; shut, it looks the same).
-- **Crew spawn**: with the mission world set up, `CityStack.spawn_transforms(n)` = `entry_bay_slots(n)`: two columns 10 m
-  apart either side of the bay's centre, rows 10 and 18 m behind the door plane, facing out. Without it (lab, tests, and
-  today the game, whose crew is placed before the mission world exists) the avenue slots as before.
+- **Crew spawn**: with the mission world set up, `CityStack.spawn_transforms(n)` = `entry_bay_slots(n)` =
+  `MissionWorld.bay_slots(ENTRY_ID, n, true)` = `slot_layout`: a lone mech on the door's centre line 11.6 m back; 2-4 at
+  `ENTRY_SLOTS` (R2.31 shallow rework, 2026-11-28: along the bay's back and free-side walls, the floor to the door open,
+  every way out past idle mechs in the other slots >= 7.8 m wide; `tests/test_bay_walkout.gd`, `tests/test_bay_bots.gd`).
+  Numbers: `city-spine.md` "As built: bulkhead doors". The exit bay's points stay a grid facing in (`grid_layout`).
+  Without the mission world (lab, stand-alone stack) the avenue slots as before.
+- **Entry bay size** (R2.31): `ENTRY_BAY_W` 32 m x `ENTRY_BAY_DEPTH` 30 m inside (`plan_entry_span`: the standard span
+  widened to the side away from the tram tunnel; `plan_bay_depth`), built like every bay (`MissionGateDoor.bay_depth`;
+  `use_to()` = bay_depth - 2 for `source_bay`'s depth_to); wave-gate and exit bays stay 22 x 26 m. `plan_bay_half` (the
+  air door rule, in the load checksum) still reads the standard span, so no air door moved.
 - **Tram doors** (`TRAM_IDS` "tram_s0" / "tram_s1"): the same MissionGateDoor at the tram door's size (`tram_config`:
   frame, lintel, leaves, beacons scaled by gh / 9), no bay and no sign. Behind it the world's dark tunnel
   (`CityWalls._tunnel`, 3.8 x 4.6 m, 40 m to its back plate; `CityDistrict._col_walls`: the wall open over the gate,

@@ -1020,7 +1020,7 @@ func pose_in_trip(tr: Dictionary, t: float) -> Dictionary:
 		var turn := LANE_TURN
 		if kind == CROSS and rail_edges.has(edge_between(int(legs[o + 9]), int(legs[o + 10]))):
 			turn = RAIL_TURN
-		at = _walk_point(int(tr.get("id", 0)), lo, legs, o, J[lo], J[lo + 1], f, to_hold, turn)
+		at = _walk_point(int(tr.get("id", 0)), lo, legs, o, J[lo], J[lo + 1], f, to_hold, turn, (tr["SG"] as PackedFloat32Array)[lo])
 		walked += J[lo].distance_to(at)
 	var st: String = STATE_NAMES[kind]
 	if (tr["ST"] as PackedByteArray)[lo] == 1:
@@ -1059,13 +1059,17 @@ const LANE_TURN := 2.5        ## m: a walker changes lane over the first this ma
 const RAIL_TURN := 0.4        ## m: the same on a rail piece (inside the rail lane a walker keeps its +-NARROW_LAT line;
                               ## the step to / from a waiting slot happens on the lane's edge, where the slot stands)
 const SURGE := 0.8            ## m: a walker's seeded surge / lag along a leg (so two on one lane at one speed part)
+## The surge of a green group's walkers by rank / LANES (those who share a lane): opposite ways (2026-11-28: they used to
+## take a seeded one each and could walk merged for a whole block).
+const WRAP_SURGE := [1.0, -1.0, 0.5, -0.5]
 
 
 ## Where person id is on leg i (legs offset o) at fraction f, from its joints J0 -> J1: the lane offset (the joints'
 ## sideways part) is reached within LANE_TURN m (of the end instead when the leg ends in a standing slot: `to_hold`), the along part follows the leg, and the person surges ahead or lags by up
-## to SURGE m mid-leg (sin(pi f): the leg's start and end times are kept).
+## to SURGE m mid-leg (sin(pi f): the leg's start and end times are kept), by `surge` (-1..1: the trip's "SG"; NAN: by
+## the id and leg).
 func _walk_point(id: int, i: int, legs: PackedFloat64Array, o: int, j0: Vector2, j1: Vector2, f: float, to_hold: bool = false,
-		turn: float = LANE_TURN) -> Vector2:
+		turn: float = LANE_TURN, surge: float = NAN) -> Vector2:
 	var b0 := Vector2(legs[o + 2], legs[o + 3])
 	var b1 := Vector2(legs[o + 4], legs[o + 5])
 	var length := b0.distance_to(b1)
@@ -1078,7 +1082,8 @@ func _walk_point(id: int, i: int, legs: PackedFloat64Array, o: int, j0: Vector2,
 	var g := smoothstep(0.0, 1.0, clampf(f * length / turn, 0.0, 1.0))
 	if to_hold:      # stepping into a standing slot: keep the lane until the last `turn` m (not across a corner early)
 		g = 1.0 - smoothstep(0.0, 1.0, clampf((1.0 - f) * length / turn, 0.0, 1.0))
-	var fs := f + minf(SURGE, length * 0.08) / length * sin(PI * f) * (2.0 * h(id, i, 66) - 1.0)
+	var sg := (2.0 * h(id, i, 66) - 1.0) if is_nan(surge) else surge
+	var fs := f + minf(SURGE, length * 0.08) / length * sin(PI * f) * sg
 	return b0.lerp(b1, fs) + r * lerpf(o0.dot(r), o1.dot(r), g) + d * lerpf(o0.dot(d), o1.dot(d), fs)
 
 
@@ -1573,6 +1578,16 @@ func _spread(tr: Dictionary) -> void:
 		var o := i * LEG
 		dirs[i] = Vector2(legs[o + 4] - legs[o + 2], legs[o + 5] - legs[o + 3]).normalized()
 	var cross_lat := 0.0
+	# The surge / lag along each leg (SURGE): by the id and leg, except after a green, where people of one group who share a
+	# lane (ranks LANES apart) surge and lag the opposite ways (WRAP_SURGE by rank / LANES), so they do not walk merged.
+	var SG := PackedFloat32Array()
+	SG.resize(n)
+	var wrap := -1
+	for i in n:
+		if i > 0 and cross_rank[i - 1] >= 0:
+			wrap = cross_rank[i - 1] / LANES.size()
+		SG[i] = float(WRAP_SURGE[wrap % WRAP_SURGE.size()]) if wrap >= 0 else 2.0 * h(id, i, 66) - 1.0
+	tr["SG"] = SG
 	for j in n + 1:
 		# after a wait, the person walks on in a lane given by its slot rank (people leaving one green together spread)
 		if j > 0 and wait_rank[j - 1] >= 0:

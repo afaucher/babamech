@@ -93,16 +93,20 @@ const STUB_Y := 0.0
 const STUB_Z := -0.34
 const STUB_REACH := Vector3(0.48, 0.0, 0.0)
 ## The chin turret: a block under the nose with a flat face at CHIN_PAD_Y (centred CHIN_Z), the turntable's base plate on
-## it, a bearing ring and a pintle post CHIN_DROP down into the weapon.
+## it, a bearing ring and a short swan neck CHIN_DROP down and CHIN_LEAD forward into the weapon (Wasp steps 4+6: the
+## neck carries the gun out under the nose tip, so its receiver's tail clears the belly pitched 45 deg down; was a
+## straight 0.4 pintle and 8 deg).
 const CHIN_Z := -0.93
 const CHIN_PAD_Y := -0.42
-const CHIN_DROP := 0.4
-const CHIN_REACH := Vector3(0, -CHIN_DROP, 0)
+const CHIN_DROP := 0.44
+const CHIN_LEAD := 0.2
+const CHIN_REACH := Vector3(0, -CHIN_DROP, -CHIN_LEAD)
 
-## Hardpoint mount points in body space (where a weapon's origin goes).
+## Hardpoint mount points in body space (where a weapon's origin goes). The ids are the wire's (NetMechCodec.MOUNTS):
+## side_l / side_r are the stub wing roots, belly the chin turret (docs/design/wasp-hover.md section 3).
 const MOUNTS := {
-	"stub_l": Vector3(-STUB_FACE_X - STUB_REACH.x, STUB_Y, STUB_Z), "stub_r": Vector3(STUB_FACE_X + STUB_REACH.x, STUB_Y, STUB_Z),
-	"chin": Vector3(0, CHIN_PAD_Y - CHIN_DROP, CHIN_Z),
+	"side_l": Vector3(-STUB_FACE_X - STUB_REACH.x, STUB_Y, STUB_Z), "side_r": Vector3(STUB_FACE_X + STUB_REACH.x, STUB_Y, STUB_Z),
+	"belly": Vector3(0, CHIN_PAD_Y - CHIN_DROP, CHIN_Z - CHIN_LEAD),
 }
 ## The nose lamp cluster's attach point on the hull's front cap.
 const NOSE_AT := Vector3(0, 0.02, -0.86 * HULL_LS)
@@ -560,10 +564,17 @@ static func _chin_mount(k: MeshKit) -> void:
 	k.tube(Vector3(0, -0.035, 0), Vector3(0, -0.085, 0), 0.14, 10, GREY)
 	k.tube(Vector3(0, -0.045, 0), Vector3(0, -0.075, 0), 0.155, 10, ORANGE)
 	var end := CHIN_REACH.y + 0.07
-	k.tube(Vector3(0, -0.085, 0), Vector3(0, end, 0), 0.045, 8, STEEL)
+	# The neck: straight down out of the bearing, a knuckle, then swept forward to a short vertical stub into the weapon.
+	var knee := Vector3(0, -0.16, 0)
+	var low := Vector3(0, end + 0.09, CHIN_REACH.z)
+	k.tube(Vector3(0, -0.085, 0), knee, 0.05, 8, STEEL)
+	k.tube(knee, low, 0.045, 8, STEEL)
+	k.tube(low, Vector3(0, end, CHIN_REACH.z), 0.045, 8, STEEL)
+	k.tube(knee + Vector3(0, 0.03, 0), knee - Vector3(0, 0.03, 0), 0.065, 6, ORANGE)   # the knuckle collar
+	k.tube(low + Vector3(0, 0.025, 0), low - Vector3(0, 0.025, 0), 0.06, 6, GREY)
 	k.tube(Vector3(0, -0.085, 0), Vector3(0, -0.115, 0), 0.07, 8, DARK)
-	k.tube(Vector3(0, end + 0.02, 0), Vector3(0, end, 0), 0.06, 8, DARK)
-	var hose := [Vector3(-0.12, -0.07, 0.07), Vector3(-0.09, -0.15, 0.08), Vector3(-0.045, -0.2, 0.05)]
+	k.tube(Vector3(0, end + 0.02, CHIN_REACH.z), Vector3(0, end, CHIN_REACH.z), 0.06, 8, DARK)
+	var hose := [Vector3(-0.12, -0.07, 0.07), Vector3(-0.09, -0.15, 0.06), Vector3(-0.06, -0.24, -0.04), Vector3(-0.05, end + 0.12, CHIN_REACH.z + 0.04)]
 	for i in hose.size() - 1:
 		k.tube(hose[i], hose[i + 1], 0.018, 6, BLACK)
 

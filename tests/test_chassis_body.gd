@@ -95,7 +95,7 @@ func setup() -> void:
 	_floor.position = Vector3(0, -0.5, 0)
 	add_child(_floor)
 	_strider_golden()
-	for ch: String in ["strider", "bulwark"]:
+	for ch: String in ["strider", "bulwark", "wasp"]:
 		await _coverage(ch, "chicken", true)
 		for h: String in MechCatalog.HEAD_ORDER:
 			if h != "chicken":
@@ -103,6 +103,8 @@ func setup() -> void:
 	await _components()
 	await _routing("strider")
 	await _routing("bulwark")
+	await _routing("wasp")
+	await _wasp_components()
 	await _destroyed()
 	await _reviver()
 	await _drone_height()
@@ -184,7 +186,7 @@ func _coverage(chassis: String, head: String, full: bool) -> void:
 func _bound(chassis: String, loadout: Dictionary = {}) -> Dictionary:
 	var world := CombatWorld.new()
 	add_child(world)
-	var mech := MechSpawn.make("chicken", chassis, loadout, 1)
+	var mech := MechSpawn.make("chicken", chassis, loadout, 1, "", MechCatalog.DRAFT_CHASSIS.has(chassis))   # the Wasp: a draft
 	add_child(mech)
 	await frames(3)
 	var pt := PlayerTarget.new()
@@ -248,10 +250,40 @@ func _routing(chassis: String) -> void:
 			[Vector3(3.57, 6.3, -40), Vector3(3.57, 6.3, 0), "side_r"], [Vector3(-2.0, 1.5, -40), Vector3(-2.0, 1.5, 40), ""]]
 		if str(MechCatalog.chassis("bulwark")["default_loadout"].get("belly", "")) != "":   # the belly turret
 			cases.append([Vector3(0, 2.6, -40), Vector3(0, 2.6, 0), "belly"])
+	if chassis == "wasp":   # fans in the leg slots, the stubs / chin on side_l / side_r / belly (the wire's ids)
+		cases = [[Vector3(0, 3.1, 40), Vector3(0, 3.1, 0), "torso"], [Vector3(0, 6.5, -40), Vector3(0, 6.5, 0), "head"],
+			[Vector3(-2.86, 40, 0.42), Vector3(-2.86, 0, 0.42), "leg_l"], [Vector3(40, 5.05, 1.0), Vector3(0, 5.05, 1.0), "leg_r"],
+			[Vector3(2.75, 3.0, -40), Vector3(2.75, 3.0, 0), "side_r"], [Vector3(-40, 3.0, -1.9), Vector3(0, 3.0, -1.9), "side_l"],
+			[Vector3(0, 0.9, -40), Vector3(0, 0.9, 0), "belly"], [Vector3(0, 0.1, 0.0), Vector3(0, 40, 0.0), "torso"],
+			[Vector3(0, 40, -1.0), Vector3(0, 0, -1.0), "head"], [Vector3(-40, 7.0, 3.0), Vector3(40, 7.0, 3.0), ""]]
 	for c: Array in cases:
 		var h := world.first_hit(c[0] as Vector3, c[1] as Vector3, 0.1, "enemy_x")
 		var comp := str(h.get("component", "")) if not h.is_empty() else ""
 		eq(comp, str(c[2]), "%s: a shot %s -> %s hits %s" % [chassis, str(c[0]), str(c[1]), str(c[2]) if str(c[2]) != "" else "nothing (between the legs)"])
+	await _free(r)
+
+
+## The Wasp's damage model (docs/design/wasp-hover.md section 2): torso 260, fans 110 (leg slots), head 100, each loaded
+## hardpoint 80, every id a codec component; its capsule wall probe; a dead fan downs it (the walkers' rule, no new state).
+func _wasp_components() -> void:
+	var r := await _bound("wasp")
+	var pt: PlayerTarget = r["pt"]
+	eq(pt.chassis, "wasp", "the target knows the Wasp")
+	var want := {"torso": 260.0, "leg_l": 110.0, "leg_r": 110.0, "head": 100.0, "side_l": 80.0, "side_r": 80.0, "belly": 80.0}
+	eq(pt.max_hp.size(), want.size(), "Wasp components: %s" % str(pt.max_hp.keys()))
+	for k: String in want:
+		near(float(pt.max_hp.get(k, -1.0)), float(want[k]), 1e-6, "Wasp %s HP" % k)
+		check(k in NetMechCodec.COMPONENTS, "Wasp %s is a codec component" % k)
+	for k: String in ["side_l", "side_r", "belly"]:
+		check(k in NetMechCodec.MOUNTS, "Wasp hardpoint %s is a codec mount" % k)
+	near(pt.probe_height, 2.5, 1e-6, "Wasp wall probe at its capsule's centre (5 m capsule)")
+	near(pt.body_radius, 2.2, 1e-6, "Wasp body radius = its capsule")
+	eq(pt.hit_shapes.size(), PlayerTarget.body_spheres("wasp").size() + 3, "body spheres + its three loaded hardpoints")
+	eq(str((pt.hit_shapes[0] as Dictionary)["component"]), "torso", "the Wasp's aim centre is its hull")
+	pt.apply_damage(109.0, "leg_r", "test")
+	check(not pt.disabled, "109 of 110 fan HP: still up")
+	pt.apply_damage(2.0, "leg_r", "test")
+	check(pt.disabled and pt.disable_cause == "leg_r", "a destroyed fan downs the Wasp")
 	await _free(r)
 
 
@@ -331,7 +363,7 @@ func _audio_heft() -> void:
 
 func _sight() -> void:
 	var s := PlayerTarget.new()
-	for ch: String in ["strider", "bulwark"]:
+	for ch: String in ["strider", "bulwark", "wasp"]:
 		s._setup_components({}, ch)
 		var offs := s.sight_offsets()
 		var centre: Vector3 = (s.hit_shapes[0] as Dictionary)["center"]

@@ -83,6 +83,12 @@ func _deck(sec: SectionPlan, seed_: int, k: int) -> void:
 		eq(found["arrow"], "down" if top else "up", "%s: ramp %d points %s" % [what, ri, "down" if top else "up"])
 		eq(int(found["dest"]), (int(cn["to"]) + 1) if top else (int(cn["from"]) + 1), "%s: ramp %d names its destination" % [what, ri])
 		eq(int(found["dest"]), k + 2 if top else k, "%s: ramp %d destination is the next deck" % [what, ri])
+		# The hung sign clears the ramp end's visible guards (R2.30a: end pylons END_H over the ribbon, the raised mouth
+		# parapets MOUTH_TOP over the deck) with a mech's head room to spare.
+		var guard_top := maxf(CityStreets.END_H + maxf(CityPlan.ramp_height(r, float(r["s_top"] if top else r["s_foot"])), 0.3),
+				CityStreets.MOUTH_TOP if top else 0.0)
+		check(float(found["y0"]) > guard_top + 2.0, "%s: ramp %d sign (bottom %.1f m) clears the end pylons / raised parapet (top %.1f m)" % [
+				what, ri, float(found["y0"]), guard_top])
 	# No sign hangs over a shaft cut in this floor (or any floor cut that is not the ramp's own).
 	for ci in sec.connectors.size():
 		if sec.connectors[ci]["kind"] != "shaft" or not sec.is_hole(ci, k):

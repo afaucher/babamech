@@ -35,8 +35,10 @@ func setup() -> void:
 	check(span.x > HangarBay.FRONT_Z + 1.0, "the doors open onto the aisle, clear of the alcove row")
 	var s := {"head": "chicken", "chassis": "strider"}
 	var b := {"head": "dog", "chassis": "bulwark"}
-	for c: Array in [[[s], 1], [[b], 1], [[s, b], 1], [[s, s, s, s], 1], [[b, s, b, s], 1], [[b, b, b, b], 2]]:
+	var w := {"head": "corn", "chassis": "wasp"}
+	for c: Array in [[[s], 1], [[b], 1], [[s, b], 1], [[s, s, s, s], 1], [[b, s, b, s], 1], [[b, b, b, b], 2], [[w], 1], [[w, s, b, w], 1], [[w, w, w, w], 1]]:
 		await _run(bay, c[0] as Array, int(c[1]))
+	await _wasp(bay)
 	bay.queue_free()
 	finish()
 
@@ -114,3 +116,53 @@ func _run(bay: HangarBay, crew: Array, want_groups: int) -> void:
 	for i in bay.models.size():
 		check(bay.models[i].visible and bay.models[i].position.distance_to(Vector3(float(HangarBay.ALCOVE_X[i]), HangarBay.PLATFORM_H, HangarBay.MECH_Z)) < 0.001,
 			"%s: set_alert(false) puts seat %d back in its cradle" % [tag, i + 1])
+
+
+## The Wasp in the bay (Wasp steps 4+6): it stands on its legs in its cradle (legs pose 1), its hold-down clamps come down
+## over its two fan rings (HangarBay.HOLD_FAN: the fans fill the alcove, no room for the side clamps); on Launch it lifts
+## off (legs dangle, fans spinning, HOVER_LIFT over the floor) before it moves, and set_alert(false) lands it again.
+func _wasp(bay: HangarBay) -> void:
+	bay.show_crew([{"head": "corn", "chassis": "wasp"}])
+	await frames(1)
+	var m := bay.models[0]
+	check(m.is_hover() and m.legs_pose() > 0.99, "the Wasp stands on its legs in the bay")
+	var box := bay.mech_box(0)
+	near(box.position.y, HangarBay.PLATFORM_H, 0.08, "its feet are on the cradle platform (%.3f)" % box.position.y)
+	var holds := 0
+	for c in bay.find_child("Clamps0", false, false).get_children():
+		if str(c.name).begins_with("Clamp"):
+			holds += 1
+	eq(holds, 2, "a hold-down clamp on each side, over the fans")
+	bay.set_clamps(1.0)
+	await frames(1)
+	for c in bay.find_child("Clamps0", false, false).get_children():
+		if not str(c.name).begins_with("Clamp"):
+			continue
+		var pad := HangarBay.mesh_box(c as Node3D, bay)
+		var ring := AABB()   # the fan ring on this clamp's side (the model faces the aisle: its right fan is on the bay's -x)
+		for tag: String in ["l", "r"]:
+			var rb := HangarBay.mesh_box(m.find_child("fan_" + tag, true, false).get_node("Ring") as Node3D, bay)
+			if ring.size == Vector3.ZERO or absf(rb.get_center().x - pad.get_center().x) < absf(ring.get_center().x - pad.get_center().x):
+				ring = rb
+		var gap := pad.position.y - ring.end.y
+		check(gap > -0.01 and gap < 0.2 and ring.get_center().x > pad.position.x and ring.get_center().x < pad.end.x,
+			"%s: the closed hold-down pad rests just over its fan ring (%.3f m)" % [c.name, gap])
+	bay.set_alert(true)
+	var eg := bay.egress()
+	var lifted := false
+	var moved_landed := false
+	var t := 0.0
+	while not eg.finished() and t < 60.0:
+		bay.egress_step(DT)
+		t += DT
+		var start := Vector3(float(HangarBay.ALCOVE_X[0]), HangarBay.PLATFORM_H, HangarBay.MECH_Z)
+		var flat := Vector2(m.position.x - start.x, m.position.z - start.z).length()
+		if flat > 0.02 and m.position.y < HangarEgress.Walker.floor_y(m.position) + HangarEgress.HOVER_LIFT * 0.9 and m.visible:
+			moved_landed = true
+		if m.position.y > HangarEgress.Walker.floor_y(m.position) + HangarEgress.HOVER_LIFT * 0.9 and m.legs_pose() < 0.1:
+			lifted = true
+	check(eg.finished(), "the Wasp's egress finishes")
+	check(lifted, "it lifts off: legs dangling, HOVER_LIFT over the floor")
+	check(not moved_landed, "it never slides across the bay on its legs (lifts before it moves)")
+	bay.set_alert(false)
+	check(m.legs_pose() > 0.99 and m.visible, "set_alert(false) lands it back in its cradle")

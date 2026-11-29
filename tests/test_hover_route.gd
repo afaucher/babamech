@@ -130,4 +130,4 @@ func _test_safe_landing_and_altitude() -> void:
 	var hot_alt := hr.desired_altitude(0, street_pt, 16.0, 0.82, true)
 	check(hot_alt < 8.0, "pre-overheat Wasp (heat 0.82) descends toward safe surface (alt=%.1f m)" % hot_alt)
 	var downed_alt := hr.desired_altitude(0, street_pt, 16.0, 0.20, false)
-	near(downed_alt, 0.0, 0.01, "Wasp with < 3 working fans (can_fly=false) commands 0 m altitude")
+	near(downed_alt, 0.0, 0.01, "Wasp with a dead fan (can_fly=false) commands 0 m altitude")

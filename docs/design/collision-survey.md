@@ -54,7 +54,7 @@ too; the second pass with the back-way rule is in brackets where it differs). "A
 | kind | corners (full) | probes after | pinned before | pinned after | cause | example (seed / deck / corner x, s) |
 | --- | --- | --- | --- | --- | --- | --- |
 | tier_upper (roof bulkheads, setbacks) | 2994 | 4465 + 2638 off top | 156 (124) | 1 + 2 off top | pin band on a roof | 1 / 0 / (-7.8, 241.4) |
-| tier_ground (building bases, podiums) | 3814 | 4463 + 1210 off top | 62 (14) | 7 walking, 7 off top | gaps 4.0-4.2 m between buildings (narrower than the Strider); drops off 6.5 m podiums | 2 / 1 / (117.7, 123.6) |
+| tier_ground (building bases, podiums) | 3814 | 4463 + 1210 off top | 62 (14) | 7 walking, 7 off top; 0 walking since R2.30c | gaps 4.0-4.2 m between buildings (narrower than the Strider): closed by the plan since 2026-11-28 ("Layout", below); drops off 6.5 m podiums | 2 / 1 / (117.7, 123.6) |
 | depot | 124 | 744 + 248 off top | 22 (13) | 0 | pin band (4.35 m box); fixed by Missions | 2 / 0 / (-99.5, 28.0) |
 | solid_column (arcade, portico) | 360 | 3963 | 12 (10) | 0 | Bulwark wedged on box column corners | 2 / 2 / (-14.4, -192.7) |
 | tram_car (synthetic) | 24 | 72 | not swept | 5 | pin band (3.3 m box); not fixed | 2 / 0 / (10.5, 67.1) |
@@ -86,7 +86,7 @@ wedges and the off-the-top pins (below), and the tram car.
   wide, narrower than the Strider's 4.4 m capsule: it walks into the mouth and wedges between the two corners (seed 2,
   deck 1: buildings at s 113.1-123.6 and 127.9-142.3, x 96.5-118, a Strider at (118.18, 125.74) free only one way;
   seed 1, deck 0: s 238.2 / 242.2 at x 79.5-102, 4.0 m). Collision matches the mesh; the layout makes the slot. Off the
-  top of 6.5 m podiums: mechs dropping into such gaps (7). Not fixed: see "For other owners" (layout).
+  top of 6.5 m podiums: mechs dropping into such gaps (7). **Fixed in the plan (R2.30c, 2026-11-28)**: see "Layout".
 - **Defend relay (`relay`)**: one 4.2 x 5.4 x 4.2 m box: 0.5 - 0.7 m past the drawn cabinet above the 1 m plinth
   (finding a), its corners' 5.2 m top in the Strider's band (b): the synthetic probe pinned 3 of 28 approaches.
   **Fixed**: plinth box (top 1.0) + the cabinet at its cap's outline (3.2 m, to 4.25 m) with rounded edges. Left: a
@@ -97,7 +97,10 @@ wedges and the off-the-top pins (below), and the tram car.
   has its top edge pass 2.2 m over the deck beside it: the equator edge. Seed 9, deck 0, ramp x -70..-60, s 180 (mouth):
   a Strider on the deck at (-72.2, 178.3) next to the 0.5 m hole curb was pinned (only one way free, not back).
   **Fixed**: a mouth guard over each parapet, END_GUARD (6.5 m) tall like the end blocks, from the mouth until the
-  ribbon is 0.8 m below the deck (the crossing is inside it; its end face is 1.7 m over the deck).
+  ribbon is 0.8 m below the deck (the crossing is inside it; its end face is 1.7 m over the deck). **Visible since
+  2026-11-28 (R2.30a)**: the guard is a drawn raised parapet (`CityStreets.MOUTH_TOP` 6.5 m over the deck, to
+  `MOUTH_DROP` 0.8 m; kind `ramp_mouth`) and the end blocks are drawn end pylons (`CityStreets.END_H` 6.8 m boxes;
+  kind `ramp_end`), collision from the same numbers (docs/design/city-spine.md "Visible ramp guards").
 - **Piers under ramps (`pier`)**: 4 cornered spots (seeds 1, 2, 4, deck 1, beside a pier near a ramp foot, under the
   soffit) in the first pass; all walk back out: dead-end nooks, not pins.
 - **Skylights (`solid_skylight`)**: 0.4 m curbs, never pinned walking round; the off-the-top pins were mechs on roofs
@@ -110,8 +113,12 @@ wedges and the off-the-top pins (below), and the tram car.
 
 - Relay: fixed (above). Flag base: fixed (above). The relay cabinet's collision follows the cap (3.2 m), 0.2 m outside
   the drawn 2.8 m cabinet under the cap's overhang.
-- Ramp parapets (2.5 m over the 1 m drawn), end blocks and now the mouth guards (6.5 m over the 1.3 m / 1 m drawn) are
-  invisible on purpose (a mech must not step over a parapet; a corner must clear the capsule).
+- Ramp parapets (2.5 m over the 1 m drawn) are invisible on purpose (a mech must not step over a parapet). The end blocks
+  and mouth guards (6.5 m over the 1.3 m / 1 m drawn) were too, until R2.30a (2026-11-28) drew them as tall as they
+  collide: end pylons and raised mouth parapets. A rounded pylon shaft (`rounded_box`) was tried there and pinned a
+  Strider at 6 test_ramp_stuck starts (pylon foot / mouth corners, seeds 1, 4, 6, 9) where the plain box never did, so
+  the pylon keeps a box shaft: rounding is not a pin cure everywhere. A sloped 0.3 m cap over the box (convex prism)
+  pinned one too (seed 1, deck 0, x -65 s 167: the capsule's upper hemisphere under the slope); the pylon is one 6.8 m box.
 - Building tiers, solids, gables, columns, walls, gate frames: built from the same numbers as their meshes (no
   overhang found). The rounded edges cut at most 4 cm (r 0.15) off a drawn corner's diagonal.
 
@@ -120,7 +127,7 @@ wedges and the off-the-top pins (below), and the tram car.
 - `scripts/world/city/city_geo.gd`: `PIN_LOW`, `PIN_HIGH`, `ROUND_R`, `rounded_box()` (two crossing boxes and a cylinder
   in each corner: flush with the box's faces), `in_pin_band()`.
 - `scripts/world/city/city_district.gd`: building tiers whose top is in the pin band over the ground or roof they stand
-  on, and every `column` solid, use `rounded_box` (`_rounded`); sinking ramps get a mouth guard (`SUNK_DROP`); every
+  on, and every `column` solid, use `rounded_box` (`_rounded`); sinking ramps get a mouth guard (`SUNK_DROP`; drawn since R2.30a: `CityStreets.MOUTH_TOP` / `MOUTH_DROP`); every
   collision shape carries meta `col_kind` (the survey's grouping; nothing reads it at runtime).
 - `scripts/mission/world/mission_relay_asset.gd`: plinth box + rounded cabinet (was one 4.2 x 5.4 x 4.2 box).
 - `scripts/mission/world/mission_flag_mast.gd`: the stepped base as drawn (was one 3.6 x 1.6 x 3.6 box).
@@ -139,7 +146,9 @@ tiers because a 2.4 m roof bulkhead would need an invisible column to 8 m over a
 
 None of the fixes changes what is drawn or the shape of play. Two invisible-collision additions, in the spirit of the
 existing END_GUARD: the mouth guards (6.5 m posts over the first metres of a sinking ramp's parapets: a mech can no
-longer jump over the parapet there into the hole, which the 2.5 m guard nearly prevented already).
+longer jump over the parapet there into the hole, which the 2.5 m guard nearly prevented already). Signed off as
+"make them visible" (R2.30a): since 2026-11-28 both are drawn (end pylons, raised mouth parapets); END_GUARD and
+SUNK_DROP are gone (tests/test_ramp_mouth_guard.gd keeps the no-hop-over rule).
 
 ## For Missions
 
@@ -159,9 +168,27 @@ longer jump over the parapet there into the hole, which the 2.5 m guard nearly p
   (the relay cabinet's 3.2 m top, podium edges) and a Bulwark dropping into a gap between buildings narrower than its
   capsule (layout: alleys and setback gaps under 7.2 m), and any equator edge. Counted in the test as `<kind>_top`
   (known, not failed).
-- **Layout (Environment, a later task)**: gaps between neighbouring buildings narrower than a capsule. Walking: 4.0 -
-  4.2 m slots wedge a Strider at their mouth (7 pins in the full survey). From roofs: gaps under 7.2 m catch a falling
-  Bulwark. Two ways out: (1) a plan rule, gap 0 or at least 7.5 m (changes layouts and checksums), or (2) collision
-  only: an invisible plug across any gap narrower than 4.6 m, flush with the two facades, full height (a mech cannot use
-  such a slot anyway; it would be collision where nothing is drawn: needs sign-off). Counted in the test as
-  `<kind>_gap` (known, not failed).
+- **Layout (Environment): resolved 2026-11-28 (R2.30c, user rule "close building gaps under about 5 m")**: see "Layout"
+  below. A Bulwark can still wedge in a 5 - 7.2 m gap (left as they are by the user's rule): `<kind>_gap_wide`, known
+  (the controller's stuck safety net, R2.25b).
+
+## Layout: building gaps (R2.30c, 2026-11-28, Environment subagent)
+
+The plan rule (docs/design/city-variety.md "No building gap between 3 and 5 m"): no gap between two buildings has a
+width in [3, 5) m anywhere over the height they share; the plan closes such gaps on the lots (slit 1.0 m, or a 2.4 m
+footpath where the slot runs through) and between upper tiers, or opens one to 5 m where it cannot close. Measured over
+section seeds 1-100 (every deck) and stand-alone 1-20: 22633 facing tier pairs in the band before, 0 after
+(tests/gap_survey_probe.gd). Tested in `tests/test_collision_survey.gd`: the plan assertion over those 320 plans (GapCheck,
+and CityPlan.building_gaps), a Strider pinned in a gap narrower than its capsule (`<kind>_gap`) now fails, and on the swept
+stacks the Strider walks into the mouths of closed gaps (`gap_mouth`, up to 12 a deck) from the street: regression sample
+52 probes, 0 pinned, no `tier_ground` pin and no `<kind>_gap` line at all.
+
+Full survey after the rule (BABAMECH_SURVEY=1, the 6 seeds, up to 80 corners a kind and deck): `tier_ground` 4328 probes
+walking, 0 pinned (was 7), 1177 off the top, 0; `gap_mouth` 126 probes, 0 pinned; no `<kind>_gap` / `<kind>_gap_wide`
+line. Left in the full run (not in the regression sample; spots that moved with the layout, not gap wedges by
+GapCheck): `tier_upper` 1 of 4596 (seed 6, deck 1, corner (-106.8, 233.4): a sage penthouse that the grown lot now makes
+big enough (13 m) for its setback, its corner against the office wall across a 1.3 m slit, on a 3 m roof ledge over a
+13 m roof; the earlier residual at seed 1 deck 2 is gone) and `solid_skylight_ledge` 3 of 2342, mechs walking off a roof
+past a skylight curb: two Bulwarks into 5.6 - 7 m gaps (the known Bulwark case: kept by the user's rule), one Strider
+(seed 22, deck 1, from the sage roof at 13 m by (-62.7, -236.2)) held at 8.3 m at the corner where a 7 m gap meets a
+2.4 m footpath. For the Mech session's stuck safety net (R2.25b) / a later layout pass.

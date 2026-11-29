@@ -24,6 +24,9 @@ passes on top (see Hooks).
   most 6 m inside a block, so **every roof is reachable**. Pillars are the exception: not standable.
 - **Buildings stand radially.** Each is a straight box on the curved deck, so walls lean together toward the ring axis.
   Footprints are narrowed along the arc so tops don't collide; the gap between neighbours closes with height.
+- **No building gap between 3 and 5 m** (2026-11-28, R2.30c): two buildings are either under 3 m apart (a slit, or a
+  footpath where the slot runs through) or at least 5 m, at every height they share; a mech never wedges in a slot.
+  `city-variety.md` "No building gap between 3 and 5 m".
 - **Palette.** Cream, terracotta, sage, sky blue, with sand/concrete neutrals and dark teal or blue glass. Trim is usually
   the lightest cream. Roofs are a warm grey.
 

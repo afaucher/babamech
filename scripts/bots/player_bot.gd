@@ -295,6 +295,7 @@ func _clear_inputs() -> void:
 		mech.turn_input = 0.0
 		mech.running = false
 		mech.thrust_input = false
+		mech.climb_input = 0.0
 	if rack != null:
 		rack.set_trigger(false)
 
@@ -729,7 +730,8 @@ func _has_other_target(e: EnemyBase) -> bool:
 
 func _update_tactics(dt: float, sp: PhysicsDirectSpaceState3D) -> void:
 	var heat_frac := mech.heat / maxf(mech.heat_cap, 1.0)
-	if heat_frac >= float(_profile["heat_stop"]):
+	var heat_stop := minf(float(_profile["heat_stop"]), HoverRoute.PRE_OVERHEAT_HEAT) if mech.hover_mode else float(_profile["heat_stop"])
+	if heat_frac >= heat_stop:
 		_overheat_wait = true
 	elif heat_frac <= float(_profile["heat_resume"]):
 		_overheat_wait = false
@@ -749,8 +751,8 @@ func _update_tactics(dt: float, sp: PhysicsDirectSpaceState3D) -> void:
 	var en_pos: Vector3 = mem.get("pos", _enemy_core_pos(_current_enemy))
 	var my_h := _nav.height_of(mech.global_position)
 
-	# Continue an active rooftop climb until reached, aborted, or timed out.
-	if not _active_roof.is_empty():
+	# Continue an active rooftop climb until reached, aborted, or timed out (walkers only; hover flies natively).
+	if not mech.hover_mode and not _active_roof.is_empty():
 		_roof_climb_t += dt
 		if _roof_climb_t > 7.5 or heat_frac >= 0.80:
 			_active_roof = {}
@@ -761,7 +763,7 @@ func _update_tactics(dt: float, sp: PhysicsDirectSpaceState3D) -> void:
 			return
 
 	# Check whether to climb a nearby rooftop vantage (especially vs Tank to melt rear/top vents!).
-	if _roof_cd <= 0.0 and my_h < 5.0 and heat_frac < 0.55 and _current_enemy.enemy_type in ["tank", "turret"]:
+	if not mech.hover_mode and _roof_cd <= 0.0 and my_h < 5.0 and heat_frac < 0.55 and _current_enemy.enemy_type in ["tank", "turret"]:
 		var rc := float(_profile["rooftop_chance"])
 		var urgent_roof := _current_enemy.enemy_type == "tank" and rc >= 0.75
 		if rc > 0.0 and (urgent_roof or _rng.randf() < rc * dt * 2.5):
@@ -775,8 +777,8 @@ func _update_tactics(dt: float, sp: PhysicsDirectSpaceState3D) -> void:
 			elif urgent_roof:
 				_roof_cd = 2.0
 
-	# Continue active cover duck (cooling / wounded / mortar counter-battery).
-	if _cover_left > 0.0:
+	# Continue active cover duck (cooling / wounded / mortar counter-battery; hover uses altitude + strafing).
+	if not mech.hover_mode and _cover_left > 0.0:
 		_cover_left -= dt
 		if not _overheat_wait and _min_core_hp_frac() > 0.65:
 			_cover_left = 0.0
@@ -785,7 +787,7 @@ func _update_tactics(dt: float, sp: PhysicsDirectSpaceState3D) -> void:
 			return
 
 	# Consider taking cover if hot or wounded against a heavy/turret threat.
-	var want_cover := (_overheat_wait or _min_core_hp_frac() < 0.50) and _heavy_threat(_current_enemy)
+	var want_cover := not mech.hover_mode and (_overheat_wait or _min_core_hp_frac() < 0.50) and _heavy_threat(_current_enemy)
 	if want_cover and _cover_cd <= 0.0 and float(_profile["use_cover_chance"]) > 0.0 and has_los:
 		_cover_cd = 6.0
 		if _rng.randf() < float(_profile["use_cover_chance"]):
@@ -810,6 +812,7 @@ func _update_movement(dt: float, sp: PhysicsDirectSpaceState3D) -> void:
 	var wish_w := Vector3.ZERO
 	var want_run := false
 	var want_thrust := false
+	var want_climb := 0.0
 	var move_scale := 1.0
 	var turn_target_dir := _aim_dir
 
@@ -817,7 +820,11 @@ func _update_movement(dt: float, sp: PhysicsDirectSpaceState3D) -> void:
 		STATE_DODGE:
 			wish_w = _nav.avoid_obstacles(mech, _dodge_dir, sp, up)
 			want_run = bool(_profile["run_on_dodge"])
-			want_thrust = _dodge_hop_left > 0.0
+			if mech.hover_mode:
+				if _dodge_hop_left > 0.0:
+					want_climb = 0.8 if mech.headroom() > 4.0 else -0.6
+			else:
+				want_thrust = _dodge_hop_left > 0.0
 			last_nav_goal = pos + wish_w * 12.0
 
 		STATE_CLIMB_ROOF:
@@ -892,7 +899,17 @@ func _update_movement(dt: float, sp: PhysicsDirectSpaceState3D) -> void:
 			var pref := float(_profile["preferred_range"])
 			var min_r := float(_profile["min_range"])
 			var max_r := float(_profile["max_range"])
-			var on_roof := _nav.height_of(pos) >= 5.0
+			var on_roof := not mech.hover_mode and _nav.height_of(pos) >= 5.0
+
+			if mech.hover_mode:
+				var my_h := _nav.height_of(pos)
+				var en_h := _nav.height_of(en_pos)
+				var want_h := clampf(en_h + (2.0 if _is_air(_current_enemy) else 7.5), 6.0, 14.0)
+				var dh := want_h - my_h
+				if dh > 1.2 and mech.headroom() > 2.5:
+					want_climb = clampf(dh / 4.0, 0.25, 0.85)
+				elif dh < -1.2:
+					want_climb = clampf(dh / 4.0, -0.85, -0.25)
 
 			_strafe_flip_t -= dt
 			if _strafe_flip_t <= 0.0:
@@ -953,8 +970,17 @@ func _update_movement(dt: float, sp: PhysicsDirectSpaceState3D) -> void:
 		mech.move_input = Vector2(wn.dot(mr), wn.dot(mf)).limit_length(1.0)
 	else:
 		mech.move_input = Vector2.ZERO
-	mech.running = want_run
-	mech.thrust_input = want_thrust
+	if mech.hover_mode:
+		if mech.heat / maxf(mech.heat_cap, 1.0) > 0.55:
+			want_run = false
+		if mech.grounded() and mech.can_fly() and not _overheat_wait:
+			want_climb = 1.0
+		mech.running = want_run
+		mech.thrust_input = false
+		mech.climb_input = clampf(want_climb, -1.0, 1.0)
+	else:
+		mech.running = want_run
+		mech.thrust_input = want_thrust
 
 	# Turn body toward target/aim heading (identical gain to MissionScene._physics_process).
 	var td := turn_target_dir - up * turn_target_dir.dot(up)
@@ -1038,7 +1064,8 @@ func _update_aim_and_weapons(dt: float, sp: PhysicsDirectSpaceState3D) -> void:
 	var heat := rack.heat_state()
 	var cur_heat := float(heat["heat"])
 	var heat_cap := maxf(float(heat["cap"]), 1.0)
-	var heat_limit := float(_profile["heat_stop"]) * heat_cap
+	var heat_stop_f := minf(float(_profile["heat_stop"]), HoverRoute.PRE_OVERHEAT_HEAT) if mech.hover_mode else float(_profile["heat_stop"])
+	var heat_limit := heat_stop_f * heat_cap
 	var target_hp := _current_enemy.total_hp()
 	var wait_on_t := bool(_profile["wait_on_target"])
 	var shed := bool(_profile["per_slot_heat_shed"])
@@ -1198,8 +1225,9 @@ func _slew_aim_toward(want: Vector3, dt: float, up: Vector3) -> void:
 	if want.length_squared() < 1e-6:
 		return
 	var target_d := want.normalized()
-	# Clamp pitch to ChaseCamera human bounds [-1.0, 0.55] rad.
-	var sin_p := clampf(target_d.dot(up), sin(-1.0), sin(0.55))
+	# Clamp pitch to ChaseCamera human bounds (Wasp looks further down: -1.15 rad).
+	var min_pitch := -1.15 if mech.hover_mode else -1.0
+	var sin_p := clampf(target_d.dot(up), sin(min_pitch), sin(0.55))
 	var flat := target_d - up * target_d.dot(up)
 	if flat.length_squared() > 1e-6:
 		target_d = (flat.normalized() * sqrt(maxf(1.0 - sin_p * sin_p, 0.0)) + up * sin_p).normalized()

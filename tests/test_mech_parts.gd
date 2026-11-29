@@ -601,11 +601,11 @@ func _wasp() -> void:
 	check(WaspMeshes.ANKLE_DRUM.x >= 0.55 * WaspMeshes.SHIN_FOOT_THICK, "ankle drum %.3f >= 0.55 x the shin's foot end" % WaspMeshes.ANKLE_DRUM.x)
 	near(WaspMeshes.mesh("wasp_thigh").get_aabb().position.y, -WaspMeshes.THIGH_L, 0.02, "wasp_thigh reaches its knee pin")
 	near(WaspMeshes.mesh("wasp_shin").get_aabb().position.y, -WaspMeshes.SHIN_L, 0.02, "wasp_shin reaches its ankle pin")
-	# The catalog: a draft (not playable), the light chassis' weight limit, and the Strider / Bulwark untouched by it.
-	check(not MechCatalog.CHASSIS.has("wasp"), "the Wasp is not in MechCatalog.CHASSIS (no gameplay yet)")
-	check(not "wasp" in MechCatalog.CHASSIS_ORDER and not "wasp" in MechCatalog.BOT_CHASSIS_ORDER, "nor in the hangar's or the bots' order")
-	check(MechCatalog.DRAFT_CHASSIS.has("wasp") and ChassisParts.has("wasp") and not "wasp" in ChassisParts.ORDER, "a draft chassis with built art")
-	eq(str(MechCatalog.chassis("wasp")["name"]), "Strider", "gameplay's chassis('wasp') is the Strider (unknown)")
+	# The catalog: playable (Wasp steps 4+6, 2026-11-28), the light chassis' weight limit, and the Strider / Bulwark untouched by it.
+	check(MechCatalog.CHASSIS.has("wasp") and "wasp" in MechCatalog.CHASSIS_ORDER, "the Wasp is playable (CHASSIS, the hangar's order)")
+	check("wasp" in MechCatalog.BOT_CHASSIS_ORDER, "in the bots' order (hangar bots may pick Wasp)")
+	check(not MechCatalog.DRAFT_CHASSIS.has("wasp") and ChassisParts.has("wasp") and "wasp" in ChassisParts.ORDER, "no longer a draft, built art")
+	eq(str(MechCatalog.chassis("wasp")["name"]), "Wasp", "gameplay's chassis('wasp') is the Wasp")
 	eq(str(MechCatalog.entry("wasp")["name"]), "Wasp", "entry('wasp') is the Wasp")
 	eq(MechCatalog.max_item_weight("wasp"), 7.0, "the Wasp: no item over weight 7")
 	check(is_inf(MechCatalog.max_item_weight("strider")) and is_inf(MechCatalog.max_item_weight("bulwark")), "no item limit on the Strider or the Bulwark")
@@ -623,16 +623,16 @@ func _wasp() -> void:
 						plain.append(w)
 			eq(str(MechCatalog.items_for(hp)), str(plain), "%s %s: items_for unchanged by the weight rule" % [c, hp["id"]])
 		eq(str(MechCatalog.sanitize_loadout(c, {})), str(MechCatalog.sanitize_loadout(c, {}, true)), "%s: sanitize_loadout the same with drafts" % c)
-	var sl := MechCatalog.sanitize_loadout("wasp", {"stub_l": "railgun", "stub_r": "autocannon", "chin": "autocannon"}, true)
-	eq(str(sl), str({"stub_l": "", "stub_r": "autocannon", "chin": ""}), "wasp sanitize: the railgun (a shoulder item, 14) and the chin's autocannon (7 > 6) emptied")
+	var sl := MechCatalog.sanitize_loadout("wasp", {"side_l": "railgun", "side_r": "autocannon", "belly": "autocannon"}, true)
+	eq(str(sl), str({"side_l": "", "side_r": "autocannon", "belly": ""}), "wasp sanitize: the railgun (a shoulder item, 14) and the chin's autocannon (7 > 6) emptied")
 	eq(str(MechCatalog.sanitize_loadout("wasp", {}, true)), str(MechCatalog.entry("wasp")["default_loadout"]), "the Wasp's default loadout is valid")
-	check(not MechCatalog.sanitize_loadout("wasp", {}).has("stub_l"), "without drafts a 'wasp' loadout is the Strider's (gameplay)")
-	# Unreachable from the game: without show_drafts a model asked for the Wasp builds the Strider.
+	eq(str(MechCatalog.sanitize_loadout("wasp", {})), str(MechCatalog.entry("wasp")["default_loadout"]), "without drafts a 'wasp' loadout is the Wasp's (gameplay)")
+	# Playable: a model asked for the Wasp builds it without show_drafts.
 	var plain_m := MechModel.new()
 	plain_m.configure("chicken", "wasp", {})
 	add_child(plain_m)
 	await frames(1)
-	eq(plain_m.chassis_id, "strider", "MechModel without show_drafts: 'wasp' gives the Strider")
+	eq(plain_m.chassis_id, "wasp", "MechModel without show_drafts: 'wasp' gives the Wasp")
 	plain_m.queue_free()
 	# The assembled Wasp.
 	var m := MechModel.new()
@@ -644,12 +644,12 @@ func _wasp() -> void:
 	check(m.is_hover() and ChassisParts.is_hover("wasp") and not ChassisParts.is_hover("strider") and not ChassisParts.is_hover("bulwark"),
 		"the Wasp is the hover chassis")
 	for n: String in ["Torso", "Nose", "Hatch", "Fin", "Cockpit", "Head_chicken", "Strut_l", "Strut_r", "fan_l", "fan_r", "rotor_l", "rotor_r",
-			"HP_stub_l", "HP_stub_r", "HP_chin", "socket_l", "socket_r", "hip_l", "hip_r", "thigh_l", "thigh_r", "knee_l", "knee_r", "shin_l",
+			"HP_side_l", "HP_side_r", "HP_belly", "socket_l", "socket_r", "hip_l", "hip_r", "thigh_l", "thigh_r", "knee_l", "knee_r", "shin_l",
 			"shin_r", "ankle_l", "ankle_r", "foot_l", "foot_r"]:
 		check(m.find_child(n, true, false) != null, "wasp has %s" % n)
 	for n: String in ["pusher_l", "pusher_r", "BackPlate", "Pelvis", "tarsus_l", "ShoulderPod_l", "Pod_l"]:
 		check(m.find_child(n, true, false) == null, "wasp has no %s" % n)
-	for hp: String in ["HP_stub_l", "HP_stub_r", "HP_chin"]:
+	for hp: String in ["HP_side_l", "HP_side_r", "HP_belly"]:
 		check(m.find_child(hp, true, false).find_child("Mount", false, false) != null, "%s has its mount" % hp)
 	for side: String in ["l", "r"]:
 		var foot := m.find_child("foot_" + side, true, false)
@@ -781,7 +781,7 @@ func _wasp() -> void:
 		heavy[c] = _tree_faces(m)
 		print("  %s, heaviest loadout %s: %d faces" % [c, str(lo), heavy[c]])
 	var parts_faces := {}
-	for n: String in ["Torso", "Nose", "Hatch", "Fin", "Strut_r", "fan_r", "HP_stub_r", "HP_chin", "socket_r", "hip_r", "Cockpit"]:
+	for n: String in ["Torso", "Nose", "Hatch", "Fin", "Strut_r", "fan_r", "HP_side_r", "HP_belly", "socket_r", "hip_r", "Cockpit"]:
 		var pn := m.find_child(n, true, false)
 		var own := pn as MeshInstance3D
 		parts_faces[n] = _tree_faces(pn) + (_faces(own.mesh as ArrayMesh) if own != null else 0)

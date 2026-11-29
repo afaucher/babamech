@@ -9,6 +9,12 @@ extends TestCase
 ## owns are in KNOWN with their owner (counted and printed, not failed).
 ## Regression run: SEEDS, at most CAP corners per kind and deck. Full survey (the doc's numbers): environment
 ## BABAMECH_SURVEY=1 runs SEEDS_FULL with CAP_FULL, and writes test_logs/collision_survey.json.
+## BUILDING GAPS (playtest R2.30c, CityPlan._close_gaps): on the plans of section seeds 1-100 (default stack, every deck)
+## and stand-alone districts 1-20 no gap between two buildings has a width in [3, 5) m anywhere over its shared height
+## (GapCheck, an oracle written apart from the plan's own measure; CityPlan.building_gaps agrees); on the swept stacks the
+## Strider walks into the mouth of every closed gap (slit or footpath, under 3 m) from the street and is never pinned
+## ("gap_mouth"), and a Strider pinned in a gap narrower than its capsule anywhere ("<kind>_gap") fails. A Bulwark (7.2 m)
+## still wedges in gaps of 5 - 7.2 m, which the rule leaves alone (user decision): "<kind>_gap_wide", known.
 
 const TEST_TIMEOUT := 300
 const SEEDS := [9, 22, 4]
@@ -27,9 +33,12 @@ const KNOWN := {
 ## narrower than its capsule. Collision cannot remove these without changing shapes or layout (docs/design/collision-survey.md
 ## "Off the top"); the controller's safety net (R2.25b) frees them.
 const TOP_OWNER := "Mech: the controller's stuck safety net (playtest backlog R2.25b); proposals in docs/design/collision-survey.md"
-## Pins in a gap narrower than the capsule between two colliders (two buildings 4.0 - 4.2 m apart: the Strider is 4.4 m
-## wide): a layout rule, or an invisible plug across the gap (docs/design/collision-survey.md "For other owners").
-const GAP_OWNER := "Environment layout: building gaps narrower than a capsule (plan rule or filler collision, proposed in docs/design/collision-survey.md)"
+## A Bulwark pinned in a gap narrower than its capsule (7.2 m): gaps of 5 - 7.5 m are left as they are by the gap rule
+## (playtest R2.30c: only 3 - 5 m gaps close); the controller's safety net frees it.
+const GAP_OWNER := "Mech: the controller's stuck safety net (R2.25b); gaps of 5 - 7.2 m stay by design (R2.30c closes 3 - 5 m only)"
+const SEEDS_GAPS := 100      ## section seeds whose plans the gap rule is checked on (every deck)
+const DISTRICT_GAPS := 20    ## stand-alone district seeds likewise
+const MOUTH_CAP := 12        ## closed gaps probed per deck (strided)
 const LEDGE := 1.7          ## m: a top at most this far over the shape's foot is a ledge a mech can walk onto
 const MIN_RISE := 0.35      ## m: a corner lower than this over the mech's floor is stepped over
 
@@ -40,6 +49,7 @@ var extents := {}            ## mission piece kind -> collision vs drawn extents
 
 func setup() -> void:
 	timeout_sec = 3000.0 if full else float(TEST_TIMEOUT)
+	_plan_gaps()
 	for seed_: int in (SEEDS_FULL if full else SEEDS):
 		await _section(seed_)
 	var kinds := stats.keys()
@@ -61,9 +71,9 @@ func setup() -> void:
 	check(total > 300, "enough probes ran (%d)" % total)
 	for kind: String in kinds:
 		var st: Dictionary = stats[kind]
-		if KNOWN.has(kind) or kind.ends_with("_top") or kind.ends_with("_gap"):
+		if KNOWN.has(kind) or kind.ends_with("_top") or kind.ends_with("_gap_wide"):
 			if int(st["pinned"]) > 0:
-				print("[survey] KNOWN %s: %d pinned (owner: %s)" % [kind, st["pinned"], KNOWN.get(kind, GAP_OWNER if kind.ends_with("_gap") else TOP_OWNER)])
+				print("[survey] KNOWN %s: %d pinned (owner: %s)" % [kind, st["pinned"], KNOWN.get(kind, GAP_OWNER if kind.ends_with("_gap_wide") else TOP_OWNER)])
 			continue
 		check(int(st["pinned"]) == 0, "%s: %d of %d probes pinned, e.g. %s" % [kind, st["pinned"], st["probed"],
 				str((st["examples"] as Array).slice(0, 4))])
@@ -146,6 +156,9 @@ func _section(seed_: int) -> void:
 			_corner(seed_, stack, m, chassis, int(w[0]), str(w[1]), w[2])
 		for lift in lifts:
 			_lift_inside(seed_, stack, m, chassis, lift)
+		if chassis == "strider":
+			for k in stack.decks.size():
+				_mouths(seed_, stack, m, k)
 		m.queue_free()
 		await get_tree().physics_frame
 	print("[survey] seed %d: %d decks, %d corners sampled" % [seed_, stack.decks.size(), work.size()])
@@ -266,7 +279,8 @@ func _corner(seed_: int, stack: CityStack, m: MechController, chassis: String, k
 		if res["pinned"]:
 			var ra: Vector3 = res["rest_arc"]
 			if not sd[2] and _in_gap(rk, m, ra, r):
-				st = _stat(kind + "_gap")      # wedged in a gap narrower than the capsule (layout: GAP_OWNER)
+				# Wedged in a gap narrower than the capsule: a Strider never may be (R2.30c); a Bulwark in a 5 - 7.2 m gap is known.
+				st = _stat(kind + ("_gap" if chassis == "strider" else "_gap_wide"))
 				st["probed"] += 1
 			st["pinned"] += 1
 			(st["examples"] as Array).append("seed %d deck %d %s corner (%.1f, %.1f) top %.2f bot %.2f from (%.1f, %.1f)%s rests (%.2f, %.2f, h %.2f) moves %s" % [
@@ -312,6 +326,85 @@ func _lift_inside(seed_: int, stack: CityStack, m: MechController, chassis: Stri
 	if past < 1.0:
 		se["pinned"] += 1
 		(se["examples"] as Array).append("seed %d deck %d %s: walking out of the lift car it rests %.1f m past the door plane" % [seed_, k, chassis, past])
+
+
+## The gap rule on plan data (see the header): no building gap in [GAP_LO, GAP_HI) on section seeds 1-SEEDS_GAPS (every
+## deck of the default stack) and stand-alone districts 1-DISTRICT_GAPS, by GapCheck and by CityPlan.building_gaps.
+func _plan_gaps() -> void:
+	var plans := 0
+	var band := []
+	var own := 0
+	var footpaths := 0
+	var t0 := Time.get_ticks_msec()
+	for seed_ in range(1, SEEDS_GAPS + 1):
+		var sec := SectionPlan.make({"seed": seed_})
+		for k in sec.deck_count:
+			var plan := CityPlan.for_deck(sec, k)
+			plans += 1
+			footpaths += plan.footpaths.size()
+			for g: Dictionary in GapCheck.band(plan):
+				if band.size() < 8:
+					band.append("section %d deck %d: %s" % [seed_, k, GapCheck.describe(plan, g)])
+				else:
+					band.append("")
+			for g: Dictionary in plan.building_gaps():
+				if CityPlan.gap_in_band(g):
+					own += 1
+	for seed_ in range(1, DISTRICT_GAPS + 1):
+		var plan := CityPlan.make({"seed": seed_})
+		plans += 1
+		footpaths += plan.footpaths.size()
+		for g: Dictionary in GapCheck.band(plan):
+			band.append("district %d: %s" % [seed_, GapCheck.describe(plan, g)])
+		for g: Dictionary in plan.building_gaps():
+			if CityPlan.gap_in_band(g):
+				own += 1
+	print("[survey] gap rule: %d plans, %d footpaths, %d ms" % [plans, footpaths, Time.get_ticks_msec() - t0])
+	check(band.is_empty(), "no building gap in [3, 5) m over %d plans (GapCheck): %d, e.g. %s" % [plans, band.size(), str(band.slice(0, 8))])
+	eq(own, 0, "no building gap in [3, 5) m over %d plans (CityPlan.building_gaps)" % plans)
+
+
+## The Strider at the mouths of the closed gaps (slits and footpaths: ground gaps under GAP_LO) of deck k, at most
+## MOUTH_CAP of them: from the street 1.5 m past each open end of the slot (on its centre line) it walks into the slot's
+## middle, rests, and is driven out along the slot, across it, and back: never pinned (kind "gap_mouth").
+func _mouths(seed_: int, stack: CityStack, m: MechController, k: int) -> void:
+	var d: CityDistrict = stack.decks[k]
+	var rk := stack.deck_ring(k)
+	var pr := StuckProbe.new(m, rk)
+	var r := pr.radius()
+	var list := []
+	for g: Dictionary in d.plan.building_gaps(CityPlan.GAP_LO):
+		if float(g["h_lo"]) <= CityPlan.STEP_H and float(g["w_lo"]) < CityPlan.GAP_LO and float(g["length"]) >= 3.0:
+			list.append(g)
+	var st := _stat("gap_mouth")
+	st["corners"] += list.size()
+	var stride := maxf(1.0, float(list.size()) / float(MOUTH_CAP))
+	var f := 0.0
+	while int(f) < list.size():
+		var g: Dictionary = list[int(f)]
+		f += stride
+		var mo: Rect2 = g["mouth"]
+		var a := 1 - int(g["axis"])
+		var along := Vector2(1, 0) if a == 0 else Vector2(0, 1)
+		var across := Vector2(along.y, along.x)
+		var c := mo.get_center()
+		for end in 2:
+			var sgn := -1.0 if end == 0 else 1.0
+			var tip := c + along * sgn * (mo.size[a] * 0.5 + r + 1.5)
+			var p := pr.stand(tip.x, tip.y, 14.0)
+			if p == Vector3.INF or rk.world_to_arc(p).z > 1.0:
+				continue      # that end does not open onto the street (another building, a roof)
+			var res := pr.probe(p, c, [along * sgn, across, -across])
+			if res["fell"]:
+				continue
+			st["probed"] += 1
+			if res["cornered"] and not res["pinned"]:
+				st["cornered"] += 1
+			if res["pinned"]:
+				st["pinned"] += 1
+				var ra: Vector3 = res["rest_arc"]
+				(st["examples"] as Array).append("seed %d deck %d gap w %.2f at (%.1f, %.1f) from (%.1f, %.1f) rests (%.2f, %.2f) moves %s" % [
+						seed_, k, g["w_lo"], c.x, c.y, tip.x, tip.y, ra.x, ra.y, str(res["moves"])])
 
 
 ## Wedged in a gap: from the resting point (arc ra) at the capsule's middle, horizontal rays in two opposite directions

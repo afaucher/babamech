@@ -147,6 +147,13 @@ var body_pt: PlayerTarget       ## that mech's PlayerTarget
 var crew_bot := false           ## a host-run hangar bot (attach_crew), not the local mech
 var pilot: MissionBotPilot
 var planner: BotRoutePlanner
+var hover_route: HoverRoute   ## hover chassis (Wasp): 3D over-roof + two-way shaft/ramp route planner
+var _hover_wps: Array[Dictionary] = []
+var _hover_wp_i := 0
+var _hover_cooling := false   ## hover: pre-overheat safe landing in progress
+var _hover_land_arc := Vector2.INF
+var _hover_land_deck := -1
+var hover_landings := 0       ## stats: pre-overheat safe landings triggered
 var mode := ""                ## "fight" | "travel" | "idle"
 var goal_text := ""           ## what it is doing (logs, tests)
 var _nav: BotNavigator        ## whisker avoidance only
@@ -310,7 +317,9 @@ const STRIDER_TURN := 1.8      ## rad/s: the turn rate the stuck window was tune
 
 func net_fields() -> Dictionary:
 	return {"drive": Net.LOCAL, "body_mech": Net.LOCAL, "body_rack": Net.LOCAL, "body_pt": Net.LOCAL, "crew_bot": Net.SPAWN,
-		"pilot": Net.LOCAL, "planner": Net.LOCAL, "mode": Net.PRIVATE, "goal_text": Net.PRIVATE,
+		"pilot": Net.LOCAL, "planner": Net.LOCAL, "hover_route": Net.LOCAL, "_hover_wps": Net.PRIVATE, "_hover_wp_i": Net.PRIVATE,
+		"_hover_cooling": Net.PRIVATE, "_hover_land_arc": Net.PRIVATE, "_hover_land_deck": Net.PRIVATE, "hover_landings": Net.PRIVATE,
+		"mode": Net.PRIVATE, "goal_text": Net.PRIVATE,
 		"_nav": Net.PRIVATE, "_navs": Net.PRIVATE, "_perch": Net.PRIVATE, "_perch_t": Net.PRIVATE, "_perch_hold": Net.PRIVATE, "_perch_prog_t": Net.PRIVATE, "_perch_best": Net.PRIVATE, "_bad_perch": Net.PRIVATE, "perch_fails": Net.PRIVATE, "_perch_anchor": Net.PRIVATE, "_vantage_kind": Net.PRIVATE, "_rng": Net.PRIVATE, "_deck": Net.PRIVATE, "_legs": Net.PRIVATE, "_leg_i": Net.PRIVATE,
 		"_seg_i": Net.PRIVATE, "_route_key": Net.PRIVATE, "_route_goal": Net.PRIVATE, "_route_t": Net.PRIVATE,
 		"_target": Net.LOCAL, "_target_t": Net.PRIVATE, "_tgt_id": Net.PRIVATE, "_tgt_hp": Net.PRIVATE, "_tgt_prog_t": Net.PRIVATE, "_mode_t": Net.PRIVATE, "_said": Net.PRIVATE,
@@ -689,9 +698,10 @@ func _revive_near(k: int, rv: Dictionary) -> bool:
 
 ## The body's chassis (see CHASSIS above): the Strider leaves every value at its constant.
 func _load_chassis() -> void:
-	var mv := MechCatalog.movement(body_mech.chassis_id if body_mech != null else "strider")
+	var cid := body_mech.chassis_id if body_mech != null else "strider"
+	var mv := MechCatalog.movement(cid, true)
 	body_r = float(mv["capsule_radius"])
-	hop_only = MechCatalog.bot_hop_height(body_mech.chassis_id if body_mech != null else "strider") > 0.0
+	hop_only = MechCatalog.bot_hop_height(cid) > 0.0
 	var extra := maxf(body_r - STRIDER_R, 0.0)
 	local_side = LOCAL_SIDE + extra
 	roomy = ROOMY + extra
@@ -757,10 +767,14 @@ func _ready() -> void:
 		planner.no_drops = ramps_only
 		if wide or hop_only:
 			var fr := planner.fit_body(body_mech.get_world_3d().direct_space_state, body_r,
-				float(MechCatalog.movement(body_mech.chassis_id)["capsule_height"]), MechCatalog.bot_hop_height(body_mech.chassis_id) if hop_only and not hop_glides else 0.0)
+				float(MechCatalog.movement(body_mech.chassis_id, true)["capsule_height"]), MechCatalog.bot_hop_height(body_mech.chassis_id) if hop_only and not hop_glides else 0.0)
 			FlowLog.say("bot fit", "%s (capsule %.1f m%s): %d road edges, %d ramp legs, %d glides left out (%d probes) %s" % [
 				body_mech.chassis_id, body_r, ", hop-only" if hop_only else "", int(fr["blocked"]), int(fr.get("ramps", 0)),
 				int(fr["glides"]), int(fr["probes"]), str(fr.get("where", []))])
+		if body_mech != null and body_mech.hover_mode:
+			hover_route = HoverRoute.new()
+			var ceil_h := drive.stack.section.clear_height() - 5.0 if drive.stack.section != null else HoverRoute.DEFAULT_CEILING
+			hover_route.setup(drive.stack, ceil_h)
 	var sm := planner.summary() if planner != null else {}
 	FlowLog.say("bot on", "profile %s, route graph %s%s" % [pilot.profile_id, str(sm),
 		", DEV travel jumps on" if dev_travel else ""])
@@ -776,7 +790,8 @@ func stats() -> Dictionary:
 		"stall_max": snappedf(stall_max, 0.1), "tasks": task_log.duplicate(true), "ff_holds": ff_holds, "perch_fails": perch_fails,
 		"local_plans": local_plans, "local_fails": local_fails, "local_fits": local_fits, "hop_vetoes": hop_vetoes, "drones": drones, "covers": covers,
 		"profile": pilot.profile_id if pilot != null else "", "travel_dodges": travel_dodges, "depot_visits": depot_visits,
-		"revives": revives, "revive_declines": revive_declines, "revive_log": revive_log.duplicate(true)}
+		"revives": revives, "revive_declines": revive_declines, "revive_log": revive_log.duplicate(true),
+		"hover_landings": hover_landings}
 
 
 func _physics_process(dt: float) -> void:
@@ -803,6 +818,8 @@ func _physics_process(dt: float) -> void:
 func _guard_holes() -> void:
 	if drive == null or drive.loading or body_mech == null or drive.stack == null or planner == null or drive.held:
 		return
+	if body_mech.hover_mode:
+		return   # hover chassis flies over floor cuts and through shafts
 	if _leg_i < _legs.size() and str(_legs[_leg_i]["kind"]) != "walk":
 		return
 	var mech := body_mech
@@ -842,18 +859,22 @@ func _step(dt: float) -> void:
 		_clear_route()   # a respawn (or a DEV jump) on the same deck
 	var pt := body_pt if drive.combat != null else null
 	if (pt != null and pt.disabled) or mech.shutdown:
+		_hover_cooling = false
 		return   # PlayerBot holds still while downed / shut down
+	if mech.hover_mode and _hover_heat_guard(k, dt):
+		return
 	_replan_tick(dt)
 	_target_t += dt
 	_mode_t += dt
 	_obj_tick(dt)
 	var goal := _goal(k)
-	var dep := _depot_goal(k, dt)
+	var special_now := _in_special()
+	var dep := _depot_goal(k, dt) if not special_now else {}
 	if not dep.is_empty():
 		if _depot_near(k, dep):
 			return
 		goal = dep
-	var rv := _revive_goal(k, dt) if _depot == "" else {}
+	var rv := _revive_goal(k, dt) if _depot == "" and not special_now else {}
 	if not rv.is_empty():
 		if _revive_near(k, rv):
 			return
@@ -892,7 +913,9 @@ func _step(dt: float) -> void:
 	# walk there has run out on its deck.
 	if goal.has("zone") and not in_special and t_deck == k:
 		var zr := float(goal["zone"])
-		var walked := _route_key.begins_with(str(goal["key"]) + "@") and not _legs.is_empty() and _leg_i >= _legs.size()
+		var walked := _route_key.begins_with(str(goal["key"]) + "@") and (
+			(not _hover_wps.is_empty() and _hover_wp_i >= _hover_wps.size()) if mech.hover_mode
+			else (not _legs.is_empty() and _leg_i >= _legs.size()))
 		if dist < zr * (ZONE_OUT if _holding else ZONE_IN) or walked:
 			if not _holding:
 				_clear_route()
@@ -902,8 +925,9 @@ func _step(dt: float) -> void:
 			return
 	_holding = false
 	# Fight near the target (hysteresis: in at ENGAGE, out past ENGAGE_OUT), or once the road there has run out.
-	var road_done := mode == "travel" and _route_key.begins_with(str(goal["key"]) + "@") and not _legs.is_empty() \
-		and _leg_i >= _legs.size()
+	var road_done := mode == "travel" and _route_key.begins_with(str(goal["key"]) + "@") and (
+		(not _hover_wps.is_empty() and _hover_wp_i >= _hover_wps.size()) if mech.hover_mode
+		else (not _legs.is_empty() and _leg_i >= _legs.size()))
 	var fight := not in_special and enemy and t_deck == k and (dist < (engage_radius * ENGAGE_OUT / ENGAGE if mode == "fight" \
 		else engage_radius) or road_done)
 	if fight:
@@ -919,6 +943,30 @@ func _step(dt: float) -> void:
 			_dev_jump_near(t_deck, at, k)
 			return
 		_fight(k, t_deck, at, goal.get("eye", at), dt)
+		return
+	if mech.hover_mode and hover_route != null:
+		var hkey := "%s@%d" % [str(goal["key"]), t_deck]
+		if not in_special and (hkey != _route_key or (_hover_wps.is_empty() and _route_t > 1.0 and (t_deck != k or dist > ARRIVE * 2.0))):
+			_plan_hover(k, t_deck, at, hkey)
+		if _hover_wps.is_empty() and t_deck != k:
+			if dev_travel:
+				_dev_fallback(goal, k, t_deck, at)
+				return
+			_set_mode("fight", "no hover route to deck %d from deck %d" % [t_deck, k], "stuck: no hover route to deck %d from deck %d" % [t_deck, k])
+			return
+		if dev_travel and stall > DEV_STALL and not in_special:
+			_dev_fallback(goal, k, t_deck, at)
+			return
+		_set_mode("travel", "%s (deck %d -> %d)" % [str(goal["text"]), k, t_deck], "travel %s, deck %d -> %d" % [
+			str(goal["key"]), k, t_deck])
+		if _travel_dodge(k):
+			return
+		if _blocker_in_sight(k):
+			return
+		if _hover_wp_i >= _hover_wps.size():
+			_stand()
+			return
+		_drive_hover(k, dt, goal)
 		return
 	# Travel. Up on a roof (PlayerBot climbed one to fight), come down first: routes run on the streets.
 	if not in_special and _on_roof(k):
@@ -1004,7 +1052,11 @@ func _bay_step(k: int, dt: float) -> bool:
 				return true
 			bay_phase = "entry_out"
 			_set_mode("travel", "leaving the entry bay", "entry bay: walking out")
-			_steer(_bay_out_dir(eb, pos, up, dt), false, false)
+			var out_dir := _bay_out_dir(eb, pos, up, dt)
+			if mech.hover_mode:
+				_steer_hover(out_dir, 3.8, false)
+			else:
+				_steer(out_dir, false, false)
 			return true
 		if was == "entry_out" or was == "entry_wait":
 			_bay_retarget_t = 0.0
@@ -1027,10 +1079,15 @@ func _bay_step(k: int, dt: float) -> bool:
 			bay_phase = "exit_slot"
 			_set_mode("hold", "in the exit bay", "exit bay: at the stand point")
 			_stand()
+			if mech.hover_mode and not mech.grounded():
+				mech.climb_input = -0.6
 			return true
 		bay_phase = "exit_in"
 		_set_mode("travel", "walking into the exit bay", "exit bay: to the stand point")
-		_steer(to.normalized(), false, false)
+		if mech.hover_mode:
+			_steer_hover(to.normalized(), 3.8, false)
+		else:
+			_steer(to.normalized(), false, false)
 		return true
 	if not inside and not bool(w.source_state(MissionWorld.EXIT_ID)["passable"]):
 		bay_phase = "exit_wait"
@@ -1041,7 +1098,18 @@ func _bay_step(k: int, dt: float) -> bool:
 	_set_mode("travel", "walking into the exit bay", "exit bay: walking in")
 	var fr2: Transform3D = xb["frame"]
 	var lz2 := (fr2.affine_inverse() * pos).z   # - behind the door plane (into the bay)
-	_steer(_flat(fr2 * Vector3(0.0, 0.0, minf(lz2, 0.0) - BAY_LEAD) - pos, up).normalized(), false, false)
+	var in_dir := _flat(fr2 * Vector3(0.0, 0.0, minf(lz2, 0.0) - BAY_LEAD) - pos, up).normalized()
+	if mech.hover_mode:
+		var h_now := float(_arc_on(k, pos)["h"])
+		if not inside and h_now > 5.0:
+			# Descend below the exit doorway lintel in front of the door before flying in.
+			var to_door := _flat((xb["exit"] as Vector3) - pos, up)
+			_steer_hover(to_door.normalized() if to_door.length() > 2.5 else Vector3.ZERO, 3.5, false)
+			mech.climb_input = -1.0
+		else:
+			_steer_hover(in_dir, 3.5, false)
+	else:
+		_steer(in_dir, false, false)
 	return true
 
 
@@ -1851,7 +1919,7 @@ func _drone_leash(dt: float) -> void:
 	var out := off / dist
 	# where it stops if it brakes now: the outward speed's braking distance (catalog accel) on top of where it is
 	var v_out := maxf(_flat(mech.velocity, up).dot(out), 0.0)
-	var reach := dist + v_out * v_out / (2.0 * maxf(float(MechCatalog.movement(mech.chassis_id).get("accel", 30.0)), 1.0))
+	var reach := dist + v_out * v_out / (2.0 * maxf(float(MechCatalog.movement(mech.chassis_id, true).get("accel", 30.0)), 1.0))
 	if reach < r - BotAid.LEASH_EDGE:
 		return
 	var b := mech.global_transform.basis
@@ -1897,7 +1965,7 @@ func _zone_hold(k: int, at: Vector3, r: float, dt: float, goal: Dictionary = {})
 	var pb := pilot.bot if pilot != null else null
 	var st := pb.ai_state if pb != null and is_instance_valid(pb) else ""
 	# In trouble (low, or losing HP fast): into cover inside the zone (it keeps counting), still shooting what it sees.
-	if survival and _pressed():
+	if not mech.hover_mode and survival and _pressed():
 		_cover_t += dt
 		var eyes := _threats(k)
 		if _cover_pt == Vector3.INF or (_cover_t > COVER_RECHECK and _covered(_cover_pt, up, eyes) == 0):
@@ -1925,25 +1993,44 @@ func _zone_hold(k: int, at: Vector3, r: float, dt: float, goal: Dictionary = {})
 			return
 	else:
 		_cover_pt = Vector3.INF
+	var need_zone_alt := true
+	if str(goal.get("key", "")) == task_id and drive.mission != null and drive.mission.rules != null:
+		var ro := drive.mission.rules.objective(task_id)
+		if str(ro.get("type", "")) == "defend" and drive.mission.rules.obj_state(task_id) == "active":
+			need_zone_alt = false
+	var hold_alt := 3.8 if (goal.has("depot") or goal.has("revive")) else (maxf(MechController.ZONE_ALT - 2.5, 4.0) if need_zone_alt else 10.0)
 	if d > r * HOLD_DRIFT:
-		var dir := _nav.avoid_obstacles(mech, off.normalized(), mech.get_world_3d().direct_space_state, up)
-		dir = _veto(k, dir)
+		var dir := off.normalized() if mech.hover_mode else _veto(k, _nav.avoid_obstacles(mech, off.normalized(), mech.get_world_3d().direct_space_state, up))
 		if st == PlayerBot.STATE_ENGAGE:
 			var b := mech.global_transform.basis
 			mech.move_input = Vector2(dir.dot(b.x), -dir.dot(b.z)).limit_length(1.0)
 			mech.running = false
 			mech.thrust_input = false
+			if mech.hover_mode and need_zone_alt:
+				_clamp_hover_zone_alt(hold_alt)
+		elif mech.hover_mode:
+			_steer_hover(dir, hold_alt, false)
+			if need_zone_alt:
+				_clamp_hover_zone_alt(hold_alt)
 		else:
 			_steer(dir, d > r, false)
 		return
 	if st in [PlayerBot.STATE_ENGAGE, PlayerBot.STATE_DODGE, PlayerBot.STATE_TAKE_COVER]:
-		_veto_inputs(k)
-		if st != PlayerBot.STATE_DODGE:
-			mech.thrust_input = false
+		if mech.hover_mode:
+			if need_zone_alt:
+				_clamp_hover_zone_alt(hold_alt)
+		else:
+			_veto_inputs(k)
+			if st != PlayerBot.STATE_DODGE:
+				mech.thrust_input = false
 		return
 	mech.move_input = Vector2.ZERO   # hold still; PlayerBot keeps turning toward what it heard or saw
 	mech.running = false
 	mech.thrust_input = false
+	if mech.hover_mode:
+		mech.climb_input = _hover_climb_for(k, hold_alt)
+		if need_zone_alt:
+			_clamp_hover_zone_alt(hold_alt)
 
 
 ## Friendly fire (on by default): BotFireGuard holds every slot whose shot could reach a crew mech (MissionScene.mechs: the
@@ -1997,6 +2084,8 @@ func _clear_route() -> void:
 	_legs = []
 	_leg_i = 0
 	_seg_i = 0
+	_hover_wps.clear()
+	_hover_wp_i = 0
 	_route_key = ""
 	_reset_stuck()
 
@@ -2013,7 +2102,8 @@ func _reset_stuck() -> void:
 ## middle of a ramp or a drop.
 func _replan_tick(dt: float) -> void:
 	_route_t += dt
-	if _route_t < REPLAN_EVERY or _legs.is_empty() or _in_special():
+	var empty := _hover_wps.is_empty() if body_mech.hover_mode else _legs.is_empty()
+	if _route_t < REPLAN_EVERY or empty or _in_special():
 		return
 	_route_t = 0.0
 	var goal := _goal(_deck)
@@ -2025,6 +2115,11 @@ func _replan_tick(dt: float) -> void:
 
 ## On a ramp or in a drop now (no fight, no re-plan until it is over).
 func _in_special() -> bool:
+	if body_mech != null and body_mech.hover_mode:
+		if _hover_wp_i >= _hover_wps.size():
+			return false
+		var kd := str(_hover_wps[_hover_wp_i]["kind"])
+		return kd != "fly"
 	if _leg_i >= _legs.size():
 		return false
 	var leg: Dictionary = _legs[_leg_i]
@@ -2046,6 +2141,19 @@ func _via() -> String:
 
 ## Route length left (m on the current deck's scale).
 func _route_left() -> float:
+	if body_mech != null and body_mech.hover_mode:
+		if _hover_wp_i >= _hover_wps.size() or drive == null or drive.stack == null:
+			return 0.0
+		var r := drive.stack.section.radius_of(clampi(_deck, 0, drive.stack.section.deck_count - 1))
+		var ma := _arc_on(clampi(_deck, 0, drive.stack.section.deck_count - 1), body_mech.global_position)
+		var cur := Vector2(float(ma["x"]), float(ma["s"]))
+		var tot := 0.0
+		for i in range(_hover_wp_i, _hover_wps.size()):
+			var q: Vector2 = _hover_wps[i]["xt"]
+			var nxt := Vector2(q.x, q.y * r)
+			tot += cur.distance_to(nxt)
+			cur = nxt
+		return tot
 	if _leg_i >= _legs.size():
 		return 0.0
 	var tot := _leg_left(_legs[_leg_i])
@@ -2256,14 +2364,18 @@ func _wedge_watch(dt: float) -> void:
 		_esc_t = 0.0   # an entry / exit bay leg (off the route graph): _bay_step handles its own lack of progress
 		_esc_mark = _stall_t
 		return
-	if _holding or not (mode == "travel" or mode == "fight"):
+	if _holding or _hover_cooling or not (mode == "travel" or mode == "fight"):
 		_esc_t = 0.0   # holding a zone (dodging in place is not a wedge), idle, depot / revive stands
 		_esc_mark = _stall_t
 		return
 	if _esc_t > 0.0:
 		_esc_t -= dt
 		var hot := mech.heat / maxf(mech.heat_cap, 1.0) > 0.85
-		_steer(_esc_dir, false, not hot and _esc_t > WEDGE_ESCAPE_T * 0.6)
+		if mech.hover_mode:
+			_steer(_esc_dir, false, false)
+			mech.climb_input = (0.7 if mech.headroom() > 3.0 else -0.5) if not hot and _esc_t > WEDGE_ESCAPE_T * 0.4 else 0.0
+		else:
+			_steer(_esc_dir, false, not hot and _esc_t > WEDGE_ESCAPE_T * 0.6)
 		if _esc_t <= 0.0 and mech.global_position.distance_to(_esc_from) < WEDGE_FREED and _esc_try < ESCAPE_TURNS.size() - 1:
 			# Still held: the next direction at once (seed 9's wedge let the body go one way only; CharacterBody3D.test_move
 			# called every direction free there, so each is tried for real).
@@ -2491,13 +2603,14 @@ func _fight(k: int, t_deck: int, at: Vector3, eye: Vector3, dt: float) -> void:
 		_clear_route()
 	if engaging and (focus_los or (_vantage == Vector3.INF and _perch.is_empty())):
 		_clear_route()
-		_veto_inputs(k)
+		if not mech.hover_mode:
+			_veto_inputs(k)
 		_roof_done()
 		return
-	if not _perch.is_empty():
+	if not mech.hover_mode and not _perch.is_empty():
 		_perch_step(k, dt)
 		return
-	if _no_los_t > 3.0 and _on_roof(k):
+	if not mech.hover_mode and _no_los_t > 3.0 and _on_roof(k):
 		_roof_escape(k, dt)   # nothing to shoot from up there: back to the streets
 		return
 	_roof_done()
@@ -2508,6 +2621,8 @@ func _fight(k: int, t_deck: int, at: Vector3, eye: Vector3, dt: float) -> void:
 	if _vantage != Vector3.INF and close < ARRIVE * 1.5:
 		_clear_route()
 		_stand()   # at the vantage: hold still and look (the next one comes if nothing shows)
+		if mech.hover_mode:
+			mech.climb_input = _hover_climb_for(k, 10.0)
 		_at_vantage_t += dt
 		if _at_vantage_t > VANTAGE_HOLD:
 			_vantage = Vector3.INF
@@ -2518,7 +2633,19 @@ func _fight(k: int, t_deck: int, at: Vector3, eye: Vector3, dt: float) -> void:
 	if _vantage == Vector3.INF and close < FIGHT_CLOSE:
 		_route_key = key
 		_legs = []
+		_hover_wps.clear()
+		_hover_wp_i = 0
 		_hold(k, st)
+		if mech.hover_mode:
+			mech.climb_input = _hover_climb_for(k, 10.0)
+		return
+	if mech.hover_mode and hover_route != null:
+		if key != _route_key or (_hover_wps.is_empty() and _route_t > 1.0):
+			_plan_hover(k, k, goal, key)
+		if _hover_wp_i >= _hover_wps.size():
+			_hold(k, st)
+			return
+		_drive_hover(k, dt)
 		return
 	if key != _route_key or (_legs.is_empty() and _route_t > 1.0):
 		_plan(k, k, goal, key, _vantage == Vector3.INF)
@@ -2631,6 +2758,8 @@ func _stand(thrust: bool = false) -> void:
 	mech.turn_input = 0.0
 	mech.running = false
 	mech.thrust_input = thrust
+	if mech.hover_mode:
+		mech.climb_input = 0.0
 
 
 func _deck_change(from: int, to: int, jumped: bool) -> void:
@@ -2638,6 +2767,10 @@ func _deck_change(from: int, to: int, jumped: bool) -> void:
 		var by := "unplanned"
 		if jumped:
 			by = "dev travel" if t - _last_dev_jump_t < 0.2 else "respawn"
+		elif body_mech != null and body_mech.hover_mode and _hover_wp_i < _hover_wps.size():
+			var wp_k := str(_hover_wps[_hover_wp_i]["kind"])
+			if wp_k != "fly":
+				by = wp_k
 		elif _leg_i < _legs.size():
 			var leg: Dictionary = _legs[_leg_i]
 			var lo := mini(int(leg["from"]), int(leg["to"]))
@@ -2991,3 +3124,199 @@ func _perch_step(k: int, dt: float) -> void:
 		_stand(bool(res["thrust"]))
 		return
 	_steer(d.normalized(), bool(res["running"]), bool(res["thrust"]))
+
+
+# --- Hover navigation (Wasp: docs/design/wasp-ai.md §2) ----------------------------------------------------
+
+## Pre-overheat safe landing: Wasp has no automatic landing burn on shutdown, so above PRE_OVERHEAT_HEAT at altitude
+## (or >= 0.86 anywhere) it holds fire, steers to HoverRoute.safe_landing_spot() and lands on its mini-legs (1.5x cooling)
+## until cooled to <= 0.45. True while this owns the inputs.
+func _hover_heat_guard(k: int, _dt: float) -> bool:
+	var mech := body_mech
+	if not mech.can_fly():
+		_hover_cooling = false
+		return false
+	var hf := mech.heat / maxf(mech.heat_cap, 1.0)
+	if not _hover_cooling:
+		if (hf >= HoverRoute.PRE_OVERHEAT_HEAT and mech.altitude() > 6.0) or hf >= 0.86:
+			_hover_cooling = true
+			hover_landings += 1
+			var a := _arc_on(k, mech.global_position)
+			var me := Vector2(float(a["x"]), float(a["s"]))
+			var spot := hover_route.safe_landing_spot(k, me, 36.0) if hover_route != null else {"found": false, "arc": me}
+			_hover_land_arc = spot["arc"] as Vector2
+			_hover_land_deck = k
+			FlowLog.say("bot", "Wasp pre-overheat landing on deck %d (heat %.0f %%, alt %.1f m)" % [k, hf * 100.0, mech.altitude()])
+	elif hf <= 0.45:
+		_hover_cooling = false
+		_hover_land_arc = Vector2.INF
+		_hover_land_deck = -1
+		return false
+	if not _hover_cooling:
+		return false
+	if body_rack != null:
+		body_rack.set_trigger(false)
+	if mech.grounded():
+		_stand()
+		return true
+	var dir := Vector3.ZERO
+	if _hover_land_deck == k and _hover_land_arc != Vector2.INF:
+		var a := _arc_on(k, mech.global_position)
+		var off2 := _hover_land_arc - Vector2(float(a["x"]), float(a["s"]))
+		if off2.length() > 3.5:
+			dir = _arc_to_world(k, off2)
+	if dir.length_squared() > 1e-4:
+		_steer(dir.normalized(), false, false)
+	else:
+		_stand()
+	mech.climb_input = -1.0
+	return true
+
+
+func _plan_hover(k: int, t_deck: int, at: Vector3, key: String) -> void:
+	_route_key = key
+	_route_goal = at
+	_route_t = 0.0
+	_hover_wps.clear()
+	_hover_wp_i = 0
+	_stk_t = 0.0
+	_stk_rem = INF
+	if hover_route == null:
+		return
+	var me := _arc_on(k, body_mech.global_position)
+	var goal_xt := _xt(at)
+	var r := drive.stack.section.radius_of(t_deck)
+	_hover_wps = hover_route.plan(k, Vector2(float(me["x"]), float(me["s"])), t_deck, Vector2(goal_xt.x, goal_xt.y * r))
+	replans += 1
+
+
+func _hover_climb_for(k: int, want_alt: float) -> float:
+	var mech := body_mech
+	if not mech.can_fly():
+		return 0.0
+	if mech.grounded():
+		return 1.0 if want_alt > 0.5 else 0.0
+	var h := float(_arc_on(k, mech.global_position)["h"])
+	var err := want_alt - h
+	if err > 0.8 and mech.headroom() > 1.2:
+		return clampf(err / 4.0, 0.25, 1.0)
+	if err < -0.8:
+		return clampf(err / 4.0, -1.0, -0.25)
+	return 0.0
+
+
+func _steer_hover(dir: Vector3, want_alt: float, boost: bool) -> void:
+	var mech := body_mech
+	var hf := mech.heat / maxf(mech.heat_cap, 1.0)
+	var run := boost and hf < 0.50
+	if dir.length_squared() > 1e-4:
+		_steer(dir.normalized(), run, false)
+	else:
+		_stand()
+	var k := drive.stack.deck_at(mech.global_position)
+	mech.climb_input = _hover_climb_for(k, want_alt)
+
+
+## Keep a hovering Wasp clearly under MechController.ZONE_ALT while holding a zone or depot, even when PlayerBot is
+## actively engaging or dodging inside the zone.
+func _clamp_hover_zone_alt(zone_cap: float) -> void:
+	var mech := body_mech
+	if not mech.can_fly():
+		return
+	if mech.grounded():
+		mech.climb_input = 1.0
+		return
+	var alt := mech.altitude()
+	if alt > zone_cap + 0.5:
+		mech.climb_input = clampf((zone_cap - alt) / 3.0, -1.0, -0.35)
+	elif alt > zone_cap - 0.5 and mech.climb_input > 0.0:
+		mech.climb_input = 0.0
+
+
+func _drive_hover(k: int, dt: float, goal: Dictionary = {}) -> void:
+	var mech := body_mech
+	if _hover_wp_i >= _hover_wps.size():
+		_stand()
+		return
+	var wp: Dictionary = _hover_wps[_hover_wp_i]
+	var kind := str(wp["kind"])
+	var wp_deck := int(wp["deck"])
+	var r_k := drive.stack.section.radius_of(k)
+	var q_xt: Vector2 = wp["xt"]
+	var tgt2 := Vector2(q_xt.x, q_xt.y * r_k)
+	var a := _arc_on(k, mech.global_position)
+	var me2 := Vector2(float(a["x"]), float(a["s"]))
+	var h := float(a["h"])
+	var diff2 := tgt2 - me2
+	var flat_d := diff2.length()
+	var want_alt := float(wp["alt"])
+	var is_last := _hover_wp_i == _hover_wps.size() - 1
+	match kind:
+		"fly":
+			if k == wp_deck and flat_d < (4.0 if is_last else 6.0):
+				_hover_wp_i += 1
+				_reset_stuck()
+				if _hover_wp_i >= _hover_wps.size():
+					_stand()
+				return
+			if is_last and flat_d < 22.0 and (goal.has("depot") or goal.has("revive") or str(goal.get("key", "")) == "exit_bay"):
+				want_alt = 3.8
+			elif is_last and flat_d < 28.0 and goal.has("zone"):
+				want_alt = minf(want_alt, maxf(MechController.ZONE_ALT - 2.5, 4.0))
+			var dir := _arc_to_world(k, diff2)
+			_steer_hover(dir, want_alt, flat_d > 18.0)
+		"shaft_down":
+			if k >= wp_deck and h <= want_alt + 4.0:
+				_hover_wp_i += 1
+				_reset_stuck()
+				return
+			if k < wp_deck and flat_d > 3.5:
+				_steer_hover(_arc_to_world(k, diff2), maxf(h, HoverRoute.CRUISE_ALT), false)
+			else:
+				if flat_d > 1.2:
+					_steer(_arc_to_world(k, diff2).normalized(), false, false)
+				else:
+					_stand()
+				mech.climb_input = 1.0 if mech.grounded() else -1.0
+		"shaft_up":
+			if k <= wp_deck and h >= 4.0:
+				_hover_wp_i += 1
+				_reset_stuck()
+				return
+			if k > wp_deck and flat_d > 3.5:
+				_steer_hover(_arc_to_world(k, diff2), minf(h, drive.stack.section.clear_height() - 4.0), false)
+			else:
+				if flat_d > 1.2:
+					_steer(_arc_to_world(k, diff2).normalized(), false, false)
+				else:
+					_stand()
+				mech.climb_input = 1.0
+		"ramp_fly":
+			if k == wp_deck and flat_d < 8.0:
+				_hover_wp_i += 1
+				_reset_stuck()
+				return
+			var dir := _arc_to_world(k, diff2)
+			if dir.length_squared() > 1e-4:
+				_steer(dir.normalized(), false, false)
+			else:
+				_stand()
+			if mech.grounded():
+				mech.climb_input = 1.0
+			elif wp_deck > k:
+				mech.climb_input = -0.7
+			elif wp_deck < k:
+				mech.climb_input = 0.8 if mech.headroom() > 2.0 else 0.0
+			else:
+				mech.climb_input = _hover_climb_for(k, want_alt)
+		_:
+			_steer_hover(_arc_to_world(k, diff2), want_alt, false)
+	# Lightweight hover progress watch: if stuck on a pillar/parapet for 3.5 s, replan.
+	_stk_t += dt
+	if _stk_t >= 3.5:
+		_stk_t = 0.0
+		var moved := mech.global_position.distance_to(_stk_pos)
+		_stk_pos = mech.global_position
+		if moved < 2.0:
+			stuck_events += 1
+			_route_key = ""

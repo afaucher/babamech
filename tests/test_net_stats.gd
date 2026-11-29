@@ -140,10 +140,6 @@ func run_host() -> void:
 	var shots0 := int(ms.value(bot, "shots"))
 	var dd0 := float(ms.value(bot, "damage_dealt"))
 	var cbot := td.crew_bots[bot] as CrewBot
-	# The bot starts on the open deck: B and C stand parked in the entry bay's front row all test, and a bot in the
-	# back row cannot walk out past two mechs that never move (an owner move: the host owns its bots).
-	cbot.mech.global_position = td.stack.from_deck_arc(int(td.stack.section.entry["deck"]), 0.0, 0.0, 0.5)
-	cbot.mech.velocity = Vector3.ZERO
 	cbot.process_mode = Node.PROCESS_MODE_INHERIT
 	if cbot.ai != null:
 		cbot.ai.process_mode = Node.PROCESS_MODE_INHERIT

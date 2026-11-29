@@ -183,7 +183,34 @@ func _timetable(id: int, t: float, resume: float) -> Dictionary:
 		return _indoor(id, int(tr["door_a"]), "calm")
 	p["mode"] = "indoor" if not p["visible"] else ("sit" if p["state"] == "sit" else ("wait" if p["state"] == "wait" else "walk"))
 	p["state"] = "calm"
+	if not dead.is_empty() and (p["mode"] == "wait" or p["mode"] == "sit"):
+		_off_bodies(id, p, t)
 	return p
+
+
+## A calm person standing still (a crossing's standing slot, a bench) whose spot a body now lies on (killed there before t
+## while waiting for an earlier green: the timetable's slots do not know about the dead) stands at the nearest spot SPREAD
+## clear of every body instead (_clear_spot; the dead are the same on every machine, so is the spot).
+func _off_bodies(id: int, p: Dictionary, t: float) -> void:
+	var at := Vector2(float(p["x"]), float(p["s"]))
+	var near := PackedVector2Array()
+	var hit := false
+	for o: int in dead:
+		var dd: Dictionary = dead[o]
+		if float(dd["t"]) > t:
+			continue
+		var q := Vector2(float(dd["x"]), float(dd["s"]))
+		var q0 := Vector2(float(dd.get("x0", dd["x"])), float(dd.get("s0", dd["s"])))
+		if q.distance_to(at) < SPREAD * 4.0:
+			near.append(q)
+			near.append(q0)
+			if q.distance_to(at) < SPREAD or q0.distance_to(at) < SPREAD:
+				hit = true
+	if not hit:
+		return
+	var c := _clear_spot(id, at, near, true)
+	p["x"] = c.x
+	p["s"] = c.y
 
 
 func _rec_pose(id: int, r: Dictionary, t: float) -> Dictionary:

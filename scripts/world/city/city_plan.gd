@@ -74,6 +74,9 @@ const DEFAULTS := {
 	# share of minor street segments that take a lane / pedestrian / superblock form. 0 and 0 = the plan before variety.
 	"alleys": 0.33,
 	"road_variety": 0.33,
+	# Building gaps (playtest R2.30c, _close_gaps): 1 = no gap between two buildings in [GAP_LO, GAP_HI); 0 = the plan
+	# before that rule (lab "before" views only: the game always closes them).
+	"gap_close": 1.0,
 }
 
 var params: Dictionary = {}
@@ -92,11 +95,15 @@ var ramps: Array = []
 var alleys: Array = []           ## service alleys cut through blocks: [{block, rect, axis}] (city-variety.md; axis 0: runs along x)
 var forms: Dictionary = {}       ## road segment key (RoadForms.seg_key) -> lane | pedestrian | none; absent = street (city-variety.md)
 var raised: Array = []           ## ground raised to the sidewalk by a road form: [{rect, kind: court | band, seg}] (solid)
+var footpaths: Array = []        ## closed building gaps left as pedestrian footpaths: [{rect, axis, a, b}] (_close_gaps)
 
 var _rng := RandomNumberGenerator.new()
 ## SiteFit's reachability mask of this plan (a SiteFit.FitMask: SiteFit.mask() builds it once and keeps it here, so it lives
 ## exactly as long as the plan). A cache derived from plan data; not in checksum().
 var fit_mask: RefCounted = null
+## SiteFit.reach_mask()'s caches of this plan (FitMasks per radius, REACH floods per radius and start): derived from plan
+## data, not in checksum().
+var reach_masks: Dictionary = {}
 
 
 func net_fields() -> Dictionary:
@@ -108,9 +115,11 @@ func net_fields() -> Dictionary:
 		"section": Net.SPAWN, "deck": Net.SPAWN,     # the section is planned from its own seed on every machine
 		"ramps": Net.LOCAL,      # from the section's connectors, verified by checksum()
 		"alleys": Net.LOCAL, "forms": Net.LOCAL, "raised": Net.LOCAL,     # from the seed (and the section), in checksum()
+		"footpaths": Net.LOCAL,  # derived from the buildings (_close_gaps), in checksum()
 		"extent": Net.LOCAL,     # recomputed from params on every machine, verified by checksum()
 		"_rng": Net.LOCAL,
 		"fit_mask": Net.LOCAL,   # SiteFit.mask()'s cache, derived from the plan on every machine; not in checksum()
+		"reach_masks": Net.LOCAL,     # SiteFit.reach_mask()'s caches, likewise
 	}
 
 
@@ -210,6 +219,7 @@ func _reset() -> void:
 	alleys.clear()
 	forms.clear()
 	raised.clear()
+	footpaths.clear()
 
 
 ## One whole deck of `sec`: its road grid, one block per cell filled by the cell's zone, its pillars, holes and walls.
@@ -308,8 +318,13 @@ func _finish() -> void:
 	for i in buildings.size():
 		_shape_building(i)
 	_make_jumpable()
+	var kinds := {}
+	if p("gap_close") > 0.5:
+		_close_lot_gaps(kinds)
 	for i in buildings.size():
 		_build_tiers(i)
+	if p("gap_close") > 0.5:
+		_close_gaps(kinds)
 
 
 ## A ramp's cut runs down a spine lane and so crosses the cross roads: they bridge it, so the floor is only cut
@@ -2692,6 +2707,756 @@ func _make_raised() -> void:
 					raised.append({"rect": q, "kind": "band", "seg": k, "side": side})
 
 
+# --- Building gaps (playtest backlog R2.30c; docs/design/city-variety.md "No building gap between 3 and 5 m") ------
+# A slot between two buildings GAP_LO .. GAP_HI wide is too narrow for a mech (the Strider's capsule is 4.4 m across) yet
+# wide enough to walk or drop into and wedge (docs/design/collision-survey.md "Layout"). The lot rules leave many: the
+# 3 m lot gaps of _split and of the pillar carve (_carve, _carve_geom) plus setbacks and the lean, upper tiers set back
+# from a near neighbour, roof bulkheads beside a taller wall. The rule (_finish): after _make_jumpable, _close_lot_gaps
+# closes every GROUND gap in the band by moving the two lots' facing edges toward each other and shaping both buildings
+# again (so lots stay apart and every building, top included, inside its lot); after the tiers are built, _close_gaps
+# closes what is left between tiers by growing an upper tier within the tier it stands on. A gap closes to a SLIT
+# (SLIT_W: two buildings of one row, the lots touching as in any row of the plan) or, where the slot is a pedestrian way
+# open at both ends between buildings that do not stand in one row, to a FOOTPATH (FOOTPATH_W; `footpaths`: the block's
+# paving, no props, in no mech graph: CityGraphs.court_open and SiteFit's masks treat it as blocked). A face never moves
+# so far that another gap in front of it narrows into the band; where a gap cannot close (another lot, an alley, a core
+# opposite), one face steps back instead until it is GAP_HI wide ("open"). Gameplay geometry: in the checksum. Param
+# gap_close 0 builds the plan before the rule (lab before / after views, the OLD_* pins of test_city_variety).
+#
+# Width of a gap at height h (gap_between): across x the ground gap (walls parallel); across s the ground gap minus
+# (s of the high side's frame - s of the low side's frame) * h / radius, as walls standing radially lean together. A gap
+# is IN THE BAND when a width over its shared height ([higher foot, lower top], more than CityGeo.PIN_LOW of it: a lower
+# top is under the capsule's equator) lies in [GAP_LO, GAP_HI).
+
+const GAP_LO := 3.0              ## a gap narrower than this is a slit or footpath no mech enters
+const GAP_HI := 5.0              ## one at least this wide lets a mech through; none may lie in between
+const FOOTPATH_W := 2.4          ## a closed gap that is a pedestrian way: this wide on the ground
+const SLIT_W := 1.0              ## any other closed gap (a row's party wall, a dead end, between upper tiers): this wide
+const GAP_TOP := 0.3             ## walls leaning together across the arc stay at least this far apart at their shared top
+const GAP_ALIGN := 0.75          ## two ground walls overlapping along this share of the longer one stand in one row: a slit
+const GAP_END := 2.0             ## m past each end of a slot that must be clear of buildings for it to be a way through
+const GAP_PASSES := 8
+
+
+## Whether gap g (gap_between) has a width in [GAP_LO, GAP_HI) over its shared height.
+static func gap_in_band(g: Dictionary) -> bool:
+	return float(g["w_hi"]) < GAP_HI and float(g["w_lo"]) >= GAP_LO
+
+
+## The boxes the gap rule measures: every tier of every building and every pillar core, as {b, t (tier index; -1: the
+## core), rect (on the ground, arc coordinates), y0, y1, frame (s of the radial line it stands on)}.
+func gap_boxes() -> Array:
+	var out := []
+	for i in buildings.size():
+		var b: Dictionary = buildings[i]
+		var tiers: Array = b["tiers"]
+		for t in tiers.size():
+			out.append(_gap_box(i, t))
+		if b["pillar"]:
+			var cs: Vector2 = b["core"]["size"]
+			var cc := Vector2(float(b["core"]["x"]), float(b["core"]["s"]))
+			out.append({"b": i, "t": -1, "rect": Rect2(cc - cs * 0.5, cs), "y0": 0.0, "y1": p("ceiling") + 1.0, "frame": cc.y})
+	return out
+
+
+func _gap_box(i: int, t: int) -> Dictionary:
+	var tier: Dictionary = buildings[i]["tiers"][t]
+	return {"b": i, "t": t, "rect": tier_rect(i, tier), "y0": float(tier["y0"]), "y1": float(tier["y1"]),
+			"frame": (buildings[i]["center"] as Vector2).y}
+
+
+## The gap between boxes A and B (gap_boxes entries) when they face each other across one: they overlap by more than
+## 1 m along one axis and are apart along the other, and share more than CityGeo.PIN_LOW of height. {axis (0: across x,
+## 1: across s), w_lo (width at the shared foot), w_hi (at the shared top), h_lo, h_hi, length (the overlap), mouth (the
+## slot on the ground), lo (0: A is on the low side, 1: B)}; {} otherwise.
+func gap_between(A: Dictionary, B: Dictionary) -> Dictionary:
+	var ra: Rect2 = A["rect"]
+	var rb: Rect2 = B["rect"]
+	var h_lo := maxf(float(A["y0"]), float(B["y0"]))
+	var h_hi := minf(float(A["y1"]), float(B["y1"]))
+	if h_hi - h_lo <= CityGeo.PIN_LOW or h_hi <= STEP_H:
+		return {}
+	var over_x := minf(ra.end.x, rb.end.x) - maxf(ra.position.x, rb.position.x)
+	var over_s := minf(ra.end.y, rb.end.y) - maxf(ra.position.y, rb.position.y)
+	var axis := -1
+	if over_s > 1.0 and over_x < 0.0:
+		axis = 0
+	elif over_x > 1.0 and over_s < 0.0:
+		axis = 1
+	else:
+		return {}
+	var lo := 0 if ra.position[axis] < rb.position[axis] else 1
+	var g0 := -(over_x if axis == 0 else over_s)
+	var lean := 0.0
+	if axis == 1:
+		var lo_box: Dictionary = A if lo == 0 else B
+		var hi_box: Dictionary = B if lo == 0 else A
+		lean = (float(hi_box["frame"]) - float(lo_box["frame"])) / p("radius")
+	var a := 1 - axis
+	var m0 := maxf(ra.position[a], rb.position[a])
+	var m1 := minf(ra.end[a], rb.end[a])
+	var g_lo := (ra.end[axis] if lo == 0 else rb.end[axis])
+	var mouth := Rect2(g_lo, m0, g0, m1 - m0) if axis == 0 else Rect2(m0, g_lo, m1 - m0, g0)
+	return {"axis": axis, "w_lo": g0 - lean * h_lo, "w_hi": g0 - lean * h_hi, "h_lo": h_lo, "h_hi": h_hi, "length": m1 - m0,
+			"mouth": mouth, "lo": lo}
+
+
+## Gap g between boxes A and B with what fills its mouth taken off: where other boxes standing on the slot's floor cover
+## its whole length (all but 1 m), the open slot starts at the lowest of their tops (a pillar's core inside its tower, seen
+## past the tower's walls, is a gap only above the tower's roof). g with h_lo / w_lo raised, or {} when less than
+## CityGeo.PIN_LOW of open height is left.
+func gap_open(boxes: Array, A: Dictionary, B: Dictionary, g: Dictionary) -> Dictionary:
+	var m: Rect2 = (g["mouth"] as Rect2).grow(-0.05)
+	var a := 1 - int(g["axis"])
+	var spans := []
+	var top := INF
+	for o: Dictionary in boxes:
+		if is_same(o, A) or is_same(o, B) or float(o["y0"]) > float(g["h_lo"]) + 0.05 or float(o["y1"]) <= float(g["h_lo"]) + 0.05:
+			continue
+		var orr: Rect2 = o["rect"]
+		if not orr.intersects(m):
+			continue
+		spans.append([maxf(orr.position[a], m.position[a]), minf(orr.end[a], m.end[a])])
+		top = minf(top, float(o["y1"]))
+	if spans.is_empty():
+		return g
+	spans.sort()
+	var open := 0.0
+	var at := m.position[a]
+	for sp: Array in spans:
+		open += maxf(float(sp[0]) - at, 0.0)
+		at = maxf(at, float(sp[1]))
+	open += maxf(m.end[a] - at, 0.0)
+	if open > 1.0:
+		return g
+	var h_lo := top
+	if float(g["h_hi"]) - h_lo <= CityGeo.PIN_LOW:
+		return {}
+	var out := g.duplicate()
+	var rate := (float(g["w_lo"]) - float(g["w_hi"])) / maxf(float(g["h_hi"]) - float(g["h_lo"]), 0.001)
+	out["w_lo"] = float(g["w_lo"]) - rate * (h_lo - float(g["h_lo"]))
+	out["h_lo"] = h_lo
+	return out
+
+
+## Every gap between two buildings narrower than `hi` somewhere (gap_open: what fills a mouth taken off):
+## [gap_between + {a, b: the two boxes}].
+func building_gaps(hi: float = GAP_HI) -> Array:
+	var boxes := gap_boxes()
+	var out := []
+	for pair: Array in _gap_pairs(boxes, hi + 4.0):
+		var g := gap_between(pair[0], pair[1])
+		if not g.is_empty() and float(g["w_hi"]) < hi:
+			g = gap_open(boxes, pair[0], pair[1], g)
+		if not g.is_empty() and float(g["w_hi"]) < hi:
+			g["a"] = pair[0]
+			g["b"] = pair[1]
+			out.append(g)
+	return out
+
+
+## Pairs of boxes of different buildings whose rectangles face each other within `reach` and that share more than
+## CityGeo.PIN_LOW of height (a sweep along x).
+static func _gap_pairs(boxes: Array, reach: float) -> Array:
+	var n := boxes.size()
+	var x0 := PackedFloat64Array()
+	var x1 := PackedFloat64Array()
+	var s0 := PackedFloat64Array()
+	var s1 := PackedFloat64Array()
+	var y0 := PackedFloat64Array()
+	var y1 := PackedFloat64Array()
+	var bld := PackedInt32Array()
+	for bx: Dictionary in boxes:
+		var r: Rect2 = bx["rect"]
+		x0.append(r.position.x)
+		x1.append(r.end.x)
+		s0.append(r.position.y)
+		s1.append(r.end.y)
+		y0.append(float(bx["y0"]))
+		y1.append(float(bx["y1"]))
+		bld.append(int(bx["b"]))
+	var order := range(n)
+	order.sort_custom(func(u: int, v: int) -> bool: return x0[u] < x0[v] or (x0[u] == x0[v] and u < v))
+	var out := []
+	for k in n:
+		var u: int = order[k]
+		var lim := x1[u] + reach + 0.01
+		for k2 in range(k + 1, n):
+			var v: int = order[k2]
+			if x0[v] > lim:
+				break
+			if bld[u] == bld[v] or s0[v] > s1[u] + reach + 0.01 or s0[u] > s1[v] + reach + 0.01:
+				continue
+			if minf(y1[u], y1[v]) - maxf(y0[u], y0[v]) <= CityGeo.PIN_LOW:
+				continue
+			# Facing (gap_between): overlapping by more than 1 m one way, apart the other.
+			var ox := minf(x1[u], x1[v]) - maxf(x0[u], x0[v])
+			var os := minf(s1[u], s1[v]) - maxf(s0[u], s0[v])
+			if not ((os > 1.0 and ox < 0.0) or (ox > 1.0 and os < 0.0)):
+				continue
+			out.append([boxes[u], boxes[v]] if u < v else [boxes[v], boxes[u]])
+	return out
+
+
+## THE GAP RULE, second part (see the section's head; the ground gaps were closed on the lots, _close_lot_gaps): up to
+## GAP_PASSES sweeps over every tier, each closing every gap in the band it meets (re-measured just before: an earlier
+## growth may have closed it) by growing upper tiers within the tier they stand on. Then `footpaths` from the ground gaps
+## the lot pass closed as ways through (kinds: Vector2i(building, building); a tier gap's key is a Vector4i).
+func _close_gaps(kinds: Dictionary) -> void:
+	for pass_ in GAP_PASSES:
+		var ctx := _gap_ctx()
+		var closed := 0
+		for pair: Array in _gap_pairs(ctx["boxes"], GAP_HI + 4.0):
+			var A: Dictionary = pair[0]
+			var B: Dictionary = pair[1]
+			var g := gap_between(A, B)
+			if g.is_empty() or not gap_in_band(g):
+				continue
+			g = gap_open(_gap_near(ctx, g["mouth"]), A, B, g)
+			if g.is_empty() or not gap_in_band(g):
+				continue
+			if _close_gap(ctx, A, B, g, kinds):
+				_gap_sync(ctx, int(A["b"]))
+				_gap_sync(ctx, int(B["b"]))
+				closed += 1
+		if closed == 0:
+			break
+	footpaths.clear()
+	var pairs: Array[Vector2i] = []
+	for key: Variant in kinds:
+		if key is Vector2i and kinds[key] == "footpath":
+			pairs.append(key)
+	pairs.sort()
+	for key in pairs:
+		var fa: Dictionary = _foot_box(key.x)
+		var fb: Dictionary = _foot_box(key.y)
+		if fa.is_empty() or fb.is_empty():
+			continue
+		var g := gap_between(fa, fb)
+		if g.is_empty() or float(g["w_lo"]) >= GAP_LO:
+			continue
+		footpaths.append({"rect": g["mouth"], "axis": int(g["axis"]), "a": key.x, "b": key.y})
+
+
+## Building i's footprint as a ground box (as _foot_boxes; a bare pillar's is its core), {} when it has none.
+func _foot_box(i: int) -> Dictionary:
+	for bx: Dictionary in _foot_boxes_of(i):
+		return bx
+	return {}
+
+
+func _foot_boxes_of(i: int) -> Array:
+	var b: Dictionary = buildings[i]
+	var c: Vector2 = b["center"]
+	if (b["tiers"] as Array).is_empty():
+		if b["pillar"]:
+			var cs: Vector2 = b["core"]["size"]
+			var cc := Vector2(float(b["core"]["x"]), float(b["core"]["s"]))
+			return [{"b": i, "t": -1, "rect": Rect2(cc - cs * 0.5, cs), "y0": 0.0, "y1": p("ceiling") + 1.0, "frame": cc.y}]
+		return []
+	return [{"b": i, "t": -2, "rect": Rect2(c - (b["size"] as Vector2) * 0.5, b["size"]), "y0": 0.0, "y1": top_of(i), "frame": c.y}]
+
+
+const GAP_CELL := 16.0           ## m: _gap_ctx's grid
+const GAP_NEAR := 8.0            ## m round a rectangle _gap_near looks (what a pass's growths may have moved stays inside)
+
+
+## One closing pass's boxes (gap_boxes unless given), each building's box indices and a grid of them, for _gap_near.
+func _gap_ctx(given: Array = []) -> Dictionary:
+	var boxes := given if not given.is_empty() else gap_boxes()
+	var of := {}
+	var cells := {}
+	for k in boxes.size():
+		var bx: Dictionary = boxes[k]
+		(of.get_or_add(int(bx["b"]), []) as Array).append(k)
+		var r: Rect2 = bx["rect"]
+		for ci in range(floori(r.position.x / GAP_CELL), floori(r.end.x / GAP_CELL) + 1):
+			for cj in range(floori(r.position.y / GAP_CELL), floori(r.end.y / GAP_CELL) + 1):
+				(cells.get_or_add(Vector2i(ci, cj), []) as Array).append(k)
+	return {"boxes": boxes, "of": of, "cells": cells}
+
+
+## The boxes of ctx near rectangle r (within GAP_NEAR), in box order.
+func _gap_near(ctx: Dictionary, r0: Rect2) -> Array:
+	var r := r0.grow(GAP_NEAR)
+	var seen := {}
+	var cells: Dictionary = ctx["cells"]
+	for ci in range(floori(r.position.x / GAP_CELL), floori(r.end.x / GAP_CELL) + 1):
+		for cj in range(floori(r.position.y / GAP_CELL), floori(r.end.y / GAP_CELL) + 1):
+			for k: int in cells.get(Vector2i(ci, cj), []):
+				seen[k] = true
+	var ks := seen.keys()
+	ks.sort()
+	var out := []
+	for k: int in ks:
+		out.append(ctx["boxes"][k])
+	return out
+
+
+## The boxes of building i in ctx re-read after a growth (rects and frames; a core never moves).
+func _gap_sync(ctx: Dictionary, i: int) -> void:
+	for k: int in ctx["of"].get(i, []):
+		var bx: Dictionary = ctx["boxes"][k]
+		if int(bx["t"]) < 0:
+			continue
+		var fresh := _gap_box(i, int(bx["t"]))
+		bx["rect"] = fresh["rect"]
+		bx["frame"] = fresh["frame"]
+
+
+# Ground gaps are closed on the LOTS, before the tiers are built: the two lots' facing edges move toward each other (into
+# the lot gap) and both buildings are shaped again from their lots (setback, lean), so every lot rule still holds (lots
+# apart, a building inside its lot, a tall box's top inside it too). A slit makes the lots touch, like any row of the
+# plan; a footpath leaves a lot gap that makes the building gap FOOTPATH_W. Downtown bases grow their envelope and the
+# base parts on that edge with their lot. Upper tiers (setbacks, penthouses, bulkheads, plant rooms) are closed after,
+# on the tiers (_close_gaps), within the tier they stand on.
+
+## The ground boxes of the lot pass: each building's footprint (`center` / `size`, its roof height; t -2), a pillar's core
+## (t -1) and a downtown shaft (t -3) as boxes that do not move; li = the lot.
+func _foot_boxes() -> Array:
+	var out := []
+	for i in buildings.size():
+		var b: Dictionary = buildings[i]
+		var c: Vector2 = b["center"]
+		var bare: bool = b["pillar"] and (b["core"]["kind"] == "lift" or b.get("base", "") == "plaza")
+		var top := float(b["roof_h"])
+		if b["style"] == "civic":
+			top = 1.2           # the plinth; the hall above is an upper tier
+		if b["style"] == "tower":
+			top = 0.0
+			for part: Dictionary in b["dt"]["parts"]:
+				top = maxf(top, float(part["y1"]))
+			for sh: Dictionary in b["dt"]["shafts"]:
+				out.append({"b": i, "t": -3, "rect": sh["rect"], "y0": float(sh["y0"]), "y1": p("ceiling") + 1.0, "frame": c.y, "li": int(b["lot"])})
+		if not bare and top > 0.0:
+			out.append({"b": i, "t": -2, "rect": Rect2(c - (b["size"] as Vector2) * 0.5, b["size"]), "y0": 0.0, "y1": top, "frame": c.y,
+					"li": int(b["lot"])})
+		if b["pillar"]:
+			var cs: Vector2 = b["core"]["size"]
+			var cc := Vector2(float(b["core"]["x"]), float(b["core"]["s"]))
+			out.append({"b": i, "t": -1, "rect": Rect2(cc - cs * 0.5, cs), "y0": 0.0, "y1": p("ceiling") + 1.0, "frame": cc.y, "li": int(b["lot"])})
+	return out
+
+
+## The lot pass: up to GAP_PASSES sweeps over the footprints closing every ground gap in the band (kinds: Vector2i(building,
+## building) -> footpath | slit | open).
+func _close_lot_gaps(kinds: Dictionary) -> void:
+	for pass_ in GAP_PASSES:
+		var ctx := _gap_ctx(_foot_boxes())
+		var closed := 0
+		for pair: Array in _gap_pairs(ctx["boxes"], GAP_HI + 4.0):
+			var A: Dictionary = pair[0]
+			var B: Dictionary = pair[1]
+			var g := gap_between(A, B)
+			if g.is_empty() or not gap_in_band(g):
+				continue
+			g = gap_open(_gap_near(ctx, g["mouth"]), A, B, g)
+			if g.is_empty() or not gap_in_band(g):
+				continue
+			if _close_lot_gap(ctx, A, B, g, kinds):
+				for bx: Dictionary in [A, B]:
+					for k: int in ctx["of"].get(int(bx["b"]), []):
+						var o: Dictionary = ctx["boxes"][k]
+						if int(o["t"]) == -2:
+							var bb: Dictionary = buildings[int(o["b"])]
+							o["rect"] = Rect2((bb["center"] as Vector2) - (bb["size"] as Vector2) * 0.5, bb["size"])
+							o["frame"] = (bb["center"] as Vector2).y
+				closed += 1
+		if closed == 0:
+			break
+
+
+## Close ground gap g between footprints A and B by moving their lots' facing edges (see above); a footprint that cannot
+## move (a core, a shaft, a plaza tower) leaves it all to the other. A face never moves so far that another gap in front
+## of it narrows into the band (_face_limit). When the faces cannot close it under GAP_LO (another lot, an alley, ground
+## kept clear in the way), step one lot's edge back so the gap opens to GAP_HI, if that leaves the building at least 9 m
+## deep and widens no slit or footpath in front of that face to GAP_LO.
+func _close_lot_gap(ctx: Dictionary, A: Dictionary, B: Dictionary, g: Dictionary, kinds: Dictionary) -> bool:
+	var lo: Dictionary = A if int(g["lo"]) == 0 else B
+	var hi: Dictionary = B if int(g["lo"]) == 0 else A
+	var axis := int(g["axis"])
+	var key := Vector2i(int(lo["b"]), int(hi["b"]))
+	if not kinds.has(key):
+		kinds[key] = _gap_kind(ctx, lo, hi, g)
+	var want := FOOTPATH_W if kinds[key] == "footpath" else SLIT_W
+	var need := float(g["w_lo"]) - want
+	var enough := float(g["w_lo"]) - (GAP_LO - 0.01)     # the least that takes it out of the band
+	if enough <= 0.0:
+		return false
+	var rate_lo := _lot_rate(lo, axis)
+	var rate_hi := _lot_rate(hi, axis)
+	# The face moves `rate` x the lot edge (along s a box keeps its lean: rate (1 + lean) / 2).
+	var face_lo := minf(_lot_room(lo, axis * 2) * rate_lo, _face_limit(ctx, lo, axis, 1.0, hi))
+	var face_hi := minf(_lot_room(hi, axis * 2 + 1) * rate_hi, _face_limit(ctx, hi, axis, -1.0, lo))
+	if face_lo + face_hi < enough:
+		var back := GAP_HI - float(g["w_hi"]) + 0.01
+		for side in 2:
+			var bx: Dictionary = lo if side == 0 else hi
+			if int(bx["t"]) != -2 or buildings[int(bx["b"])]["style"] == "tower":
+				continue
+			var lr: Rect2 = lots[int(bx["li"])]["rect"]
+			var d := ceilf(back / _lot_rate(bx, axis) * 100.0) / 100.0
+			if (bx["rect"] as Rect2).size[axis] - back >= 9.0 and lr.size[axis] - d >= LOT_MIN * 0.75 					and _face_back_ok(ctx, bx, axis, 1.0 if side == 0 else -1.0, back):
+				_move_lot(int(bx["li"]), axis * 2 + side, -d)
+				kinds[key] = "open"
+				return true
+		return false
+	var f_lo := minf(face_lo, need * 0.5)
+	var f_hi := minf(face_hi, need - f_lo)
+	f_lo = minf(face_lo, need - f_hi)
+	var d_lo := minf(ceilf(f_lo / maxf(rate_lo, 0.01) * 100.0) / 100.0, floorf(face_lo / maxf(rate_lo, 0.01) * 100.0) / 100.0)
+	if d_lo > 0.0:
+		_move_lot(int(lo["li"]), axis * 2, d_lo)
+	# Measured again after the first move: the two lots may share the lot gap between them.
+	var room_hi := floorf(minf(_lot_room(hi, axis * 2 + 1) * rate_hi, face_hi) / maxf(rate_hi, 0.01) * 100.0) / 100.0
+	var d_hi := minf(ceilf(f_hi / maxf(rate_hi, 0.01) * 100.0) / 100.0, room_hi)
+	if d_hi > 0.0:
+		_move_lot(int(hi["li"]), axis * 2 + 1, d_hi)
+	return d_lo + d_hi >= 0.01
+
+
+## How far footprint box bx's face toward `dir` may move before another gap in front of it (not with `partner`) enters
+## the band: one at least GAP_HI wide stays so; one under GAP_LO keeps GAP_TOP (its walls never meet); one in the band
+## sets no limit (it is being closed).
+func _face_limit(ctx: Dictionary, bx: Dictionary, axis: int, dir: float, partner: Dictionary) -> float:
+	var lim := 1.0e9
+	for o: Dictionary in _gap_near(ctx, bx["rect"]):
+		if int(o["b"]) == int(bx["b"]) or is_same(o, partner):
+			continue
+		var g := gap_between(bx, o)
+		if g.is_empty() or int(g["axis"]) != axis:
+			continue
+		var o_ahead := (int(g["lo"]) == 0) == (dir > 0.0)     # o lies on bx's `dir` side
+		if not o_ahead:
+			continue
+		if float(g["w_hi"]) >= GAP_HI:
+			lim = minf(lim, float(g["w_hi"]) - GAP_HI)
+		elif float(g["w_lo"]) < GAP_LO:
+			lim = minf(lim, maxf(float(g["w_hi"]) - GAP_TOP, 0.0))
+	return maxf(lim, 0.0)
+
+
+## Whether footprint box bx's face toward `dir` may step back by `back`: no gap under GAP_LO in front of it widens to
+## GAP_LO or more.
+func _face_back_ok(ctx: Dictionary, bx: Dictionary, axis: int, dir: float, back: float) -> bool:
+	for o: Dictionary in _gap_near(ctx, bx["rect"]):
+		if int(o["b"]) == int(bx["b"]):
+			continue
+		var g := gap_between(bx, o)
+		if g.is_empty() or int(g["axis"]) != axis or (int(g["lo"]) == 0) != (dir > 0.0):
+			continue
+		if float(g["w_lo"]) < GAP_LO and float(g["w_lo"]) + back >= GAP_LO:
+			return false
+	return true
+
+
+## How far footprint box bx's face moves per metre its lot's edge moves along `axis`.
+func _lot_rate(bx: Dictionary, axis: int) -> float:
+	if axis == 0:
+		return 1.0
+	var b: Dictionary = buildings[int(bx["b"])]
+	var lean := float(b["dt"]["lean"]) if b["style"] == "tower" else (p("radius") - float(b["roof_h"]) - 3.0) / p("radius")
+	return (1.0 + lean) * 0.5
+
+
+## How far the edge of box bx's lot on `side` (0:+x 1:-x 2:+s 3:-s) may move out: 0 for a box that does not move;
+## otherwise up to the nearest other lot, alley, floor cut (+ curb), ramp or ground kept clear in front of it, and never
+## out of its block's building line.
+func _lot_room(bx: Dictionary, side: int) -> float:
+	if int(bx["t"]) != -2:
+		return 0.0
+	var b: Dictionary = buildings[int(bx["b"])]
+	if b["style"] == "tower" and str(b.get("base", "")) == "plaza":
+		return 0.0
+	var li := int(bx["li"])
+	var r: Rect2 = lots[li]["rect"]
+	var axis := 0 if side < 2 else 1
+	var dir := 1.0 if side % 2 == 0 else -1.0
+	var zone: Rect2 = (blocks[int(lots[li]["block"])]["rect"] as Rect2).grow(-SIDEWALK)
+	var room := zone.end[axis] - r.end[axis] if dir > 0.0 else r.position[axis] - zone.position[axis]
+	var walls: Array[Rect2] = []
+	for lj in lots.size():
+		if lj != li:
+			walls.append(lots[lj]["rect"])
+	for a: Dictionary in alleys:
+		walls.append(a["rect"])
+	for k: Rect2 in site.keep_clear:
+		walls.append(k)
+	for o in site.floor_holes:
+		walls.append(o.grow(CityDims.HOLE_CURB + 0.5))
+	for rp: Dictionary in ramps:
+		var s0 := minf(float(rp["s_top"]), float(rp["s_foot"]))
+		var s1 := maxf(float(rp["s_top"]), float(rp["s_foot"]))
+		walls.append(Rect2(float(rp["x0"]) - 1.0, s0, float(rp["x1"]) - float(rp["x0"]) + 2.0, s1 - s0))
+	var a := 1 - axis
+	for q in walls:
+		if minf(q.end[a], r.end[a]) - maxf(q.position[a], r.position[a]) <= 0.01:
+			continue
+		var ahead := q.position[axis] - r.end[axis] if dir > 0.0 else r.position[axis] - q.end[axis]
+		if ahead < -0.01:
+			continue
+		room = minf(room, ahead)
+	return maxf(floorf(room * 100.0) / 100.0, 0.0)
+
+
+## Move the edge of lot li on `side` by d (out; d < 0: in) and shape its building again; a downtown base's envelope and
+## the base parts (and an arcade's gallery) on that edge move with it.
+func _move_lot(li: int, side: int, d: float) -> void:
+	var axis := 0 if side < 2 else 1
+	var hi_side := side % 2 == 0
+	var r: Rect2 = lots[li]["rect"]
+	lots[li]["rect"] = _edge_moved(r, axis, hi_side, d)
+	var bi := int(lots[li]["building"])
+	if bi < 0:
+		return
+	var b: Dictionary = buildings[bi]
+	if b["style"] == "tower":
+		var dt: Dictionary = b["dt"]
+		var env: Rect2 = dt["env"]
+		var edge := env.end[axis] if hi_side else env.position[axis]
+		for part: Dictionary in dt["parts"]:
+			var pr: Rect2 = part["rect"]
+			if absf((pr.end[axis] if hi_side else pr.position[axis]) - edge) < 0.01:
+				part["rect"] = _edge_moved(pr, axis, hi_side, d)
+		if dt.has("gallery"):
+			var gr: Rect2 = dt["gallery"]
+			if absf((gr.end[axis] if hi_side else gr.position[axis]) - edge) < 0.01:
+				dt["gallery"] = _edge_moved(gr, axis, hi_side, d)
+		dt["env"] = _edge_moved(env, axis, hi_side, d)
+	_shape_building(bi)
+
+
+static func _edge_moved(r: Rect2, axis: int, hi_side: bool, d: float) -> Rect2:
+	var out := r
+	if hi_side:
+		out.size[axis] = snappedf(r.size[axis] + d, 0.01)
+	else:
+		out.position[axis] = snappedf(r.position[axis] - d, 0.01)
+		out.size[axis] = snappedf(r.end[axis] - out.position[axis], 0.01)
+	return out
+
+
+## Close gap g between boxes A and B (in the band): grow the low side's face (+axis) and the high side's (-axis) until
+## the ground width is FOOTPATH_W or SLIT_W (more where walls leaning together would meet below their shared top; never
+## GAP_LO or more), each by half where both can. False when neither can grow.
+func _close_gap(ctx: Dictionary, A: Dictionary, B: Dictionary, g: Dictionary, kinds: Dictionary) -> bool:
+	var lo: Dictionary = A if int(g["lo"]) == 0 else B
+	var hi: Dictionary = B if int(g["lo"]) == 0 else A
+	var axis := int(g["axis"])
+	var key := Vector4i(int(lo["b"]), int(lo["t"]), int(hi["b"]), int(hi["t"]))
+	if not kinds.has(key):
+		kinds[key] = _gap_kind(ctx, lo, hi, g)
+	var want := FOOTPATH_W if kinds[key] == "footpath" else SLIT_W
+	want = minf(maxf(want, float(g["w_lo"]) - float(g["w_hi"]) + GAP_TOP), GAP_LO - 0.1)
+	var need := float(g["w_lo"]) - want
+	var enough := float(g["w_lo"]) - (GAP_LO - 0.01)
+	if enough <= 0.0:
+		return false
+	var room_lo := _gap_room(ctx, lo, axis, 1.0, hi)
+	var room_hi := _gap_room(ctx, hi, axis, -1.0, lo)
+	if room_lo + room_hi < enough:
+		# Hemmed in (a slit already on the same face, a core or shaft opposite): open the gap to GAP_HI instead, by
+		# stepping one face back, when that is a small step that keeps every tier and solid standing on the box.
+		var back := GAP_HI - float(g["w_hi"]) + 0.01
+		for side in 2:
+			var bx: Dictionary = lo if side == 0 else hi
+			var dir := 1.0 if side == 0 else -1.0
+			if _gap_back_room(ctx, bx, axis, dir) >= back:
+				_grow_tier(int(bx["b"]), int(bx["t"]), axis * 2 + side, -ceilf(back * 100.0) / 100.0)
+				kinds[key] = "open"
+				return true
+		return false
+	var d_lo := minf(room_lo, need * 0.5)
+	var d_hi := minf(room_hi, need - d_lo)
+	d_lo = minf(room_lo, need - d_hi)
+	d_lo = minf(ceilf(d_lo * 100.0) / 100.0, room_lo)
+	d_hi = minf(ceilf(d_hi * 100.0) / 100.0, room_hi)
+	if d_lo + d_hi < 0.01:
+		return false
+	if d_lo > 0.0:
+		_grow_tier(int(lo["b"]), int(lo["t"]), axis * 2, d_lo)
+	if d_hi > 0.0:
+		_grow_tier(int(hi["b"]), int(hi["t"]), axis * 2 + 1, d_hi)
+	return true
+
+
+## How gap g between boxes lo and hi closes: "footpath" for a ground slot that is a way through (open at both ends) between
+## buildings that do not stand in one row; "slit" otherwise (a row: the two walls overlap along GAP_ALIGN of the longer;
+## a dead end; any gap between upper tiers).
+func _gap_kind(ctx: Dictionary, lo: Dictionary, hi: Dictionary, g: Dictionary) -> String:
+	if float(g["h_lo"]) > STEP_H:
+		return "slit"
+	var a := 1 - int(g["axis"])
+	var la := (lo["rect"] as Rect2).size[a]
+	var lb := (hi["rect"] as Rect2).size[a]
+	if float(g["length"]) >= GAP_ALIGN * maxf(la, lb):
+		return "slit"
+	var m: Rect2 = g["mouth"]
+	for end in 2:
+		var probe := m
+		probe.position[a] = m.position[a] - GAP_END if end == 0 else m.end[a]
+		probe.size[a] = GAP_END
+		probe = probe.grow(-0.05)
+		for bx: Dictionary in _gap_near(ctx, probe):
+			if is_same(bx, lo) or is_same(bx, hi) or float(bx["y0"]) > STEP_H or float(bx["y1"]) <= CityGeo.PIN_LOW:
+				continue
+			if (bx["rect"] as Rect2).intersects(probe):
+				return "slit"
+	return "footpath"
+
+
+## How far box bx's face toward `dir` (+1: its high side along axis, -1: its low side) may move: a pillar core or a
+## downtown shaft not at all; an upper tier as far as the edge of the tier it stands on; and never closer than GAP_TOP to
+## another building's box in front of it (at their shared top), apart from `partner` (the gap being closed).
+func _gap_room(ctx: Dictionary, bx: Dictionary, axis: int, dir: float, partner: Dictionary) -> float:
+	var i := int(bx["b"])
+	var t := int(bx["t"])
+	if t < 0:
+		return 0.0
+	var tiers: Array = buildings[i]["tiers"]
+	var tier: Dictionary = tiers[t]
+	if str(tier.get("kind", "")) == "tower":
+		return 0.0
+	var r := tier_rect(i, tier)
+	if float(tier["y0"]) <= STEP_H:
+		return 0.0         # ground tiers: closed on the lots (_close_lot_gaps)
+	var room := 0.0
+	for u in tiers.size():
+		var sup: Dictionary = tiers[u]
+		if u == t or absf(float(sup["y1"]) - float(tier["y0"])) > 0.05:
+			continue
+		var sr := tier_rect(i, sup)
+		if sr.grow(0.05).encloses(r):
+			room = maxf(sr.end[axis] - r.end[axis] if dir > 0.0 else r.position[axis] - sr.position[axis], 0.0)
+			break
+	var me := {"b": i, "t": t, "rect": r, "y0": float(tier["y0"]), "y1": float(tier["y1"]), "frame": (buildings[i]["center"] as Vector2).y}
+	var a := 1 - axis
+	for o: Dictionary in _gap_near(ctx, r):
+		if int(o["b"]) == i or is_same(o, partner):
+			continue
+		var orr: Rect2 = o["rect"]
+		if minf(orr.end[a], r.end[a]) - maxf(orr.position[a], r.position[a]) <= 0.0:
+			continue
+		if minf(float(o["y1"]), float(tier["y1"])) - maxf(float(o["y0"]), float(tier["y0"])) <= 0.0:
+			continue
+		var ahead := orr.position[axis] - r.end[axis] if dir > 0.0 else r.position[axis] - orr.end[axis]
+		if ahead < -0.01:
+			continue      # beside or behind, not in front
+		var w_top := ahead
+		if axis == 1:
+			var h := minf(float(o["y1"]), float(tier["y1"]))
+			var lean := (float(o["frame"]) - float(me["frame"])) * dir / p("radius")
+			w_top = ahead - maxf(lean, 0.0) * h
+		room = minf(room, maxf(minf(ahead, w_top) - GAP_TOP, 0.0))
+		var g := gap_between(me, o)
+		if not g.is_empty() and int(g["axis"]) == axis and float(g["w_hi"]) >= GAP_HI:
+			room = minf(room, float(g["w_hi"]) - GAP_HI)      # a wide gap in front stays wide
+	return maxf(room, 0.0)
+
+
+## How far box bx's face toward `dir` may step back into it (_close_gap's fallback): not at all for a core, a shaft or the
+## civic hall; otherwise until it meets a tier or solid standing on the box, leaving the box at least 9 m deep (a bare
+## roof box 2 m), and never
+## so far that a gap under GAP_LO in front of that face widens to GAP_LO or more.
+func _gap_back_room(ctx: Dictionary, bx: Dictionary, axis: int, dir: float) -> float:
+	var i := int(bx["b"])
+	var t := int(bx["t"])
+	if t < 0 or str(buildings[i]["style"]) == "civic":
+		return 0.0
+	var b: Dictionary = buildings[i]
+	var tier: Dictionary = b["tiers"][t]
+	if str(tier.get("kind", "")) == "tower":
+		return 0.0
+	var r := tier_rect(i, tier)
+	var c: Vector2 = b["center"]
+	var on: Array[Rect2] = []
+	for u in (b["tiers"] as Array).size():
+		var o: Dictionary = b["tiers"][u]
+		if u != t and float(o["y0"]) >= float(tier["y1"]) - 0.05:
+			on.append(tier_rect(i, o))
+	for so: Dictionary in b.get("solids", []):
+		if float(so["y0"]) >= float(tier["y1"]) - 0.05:
+			var sz: Vector2 = so["size"]
+			on.append(Rect2(c + (so["off"] as Vector2) - sz * 0.5, sz))
+	# A ground box or one carrying anything stays at least 9 m deep (an office roof keeps its plant room, any building a
+	# building); a bare roof box (a stair bulkhead, a plant room) at least 2 m.
+	var carries := float(tier["y0"]) <= STEP_H
+	for q in on:
+		if r.grow(0.05).intersects(q):
+			carries = true
+	var room := r.size[axis] - (9.0 if carries else 2.0)
+	for q in on:
+		if not r.grow(0.05).intersects(q):
+			continue
+		room = minf(room, r.end[axis] - q.end[axis] if dir > 0.0 else q.position[axis] - r.position[axis])
+	room = maxf(room, 0.0)
+	var a := 1 - axis
+	for o: Dictionary in _gap_near(ctx, r):
+		if int(o["b"]) == i:
+			continue
+		var orr: Rect2 = o["rect"]
+		if minf(orr.end[a], r.end[a]) - maxf(orr.position[a], r.position[a]) <= 0.0:
+			continue
+		if minf(float(o["y1"]), float(tier["y1"])) - maxf(float(o["y0"]), float(tier["y0"])) <= 0.0:
+			continue
+		var ahead := orr.position[axis] - r.end[axis] if dir > 0.0 else r.position[axis] - orr.end[axis]
+		if ahead >= -0.01 and ahead < GAP_LO:
+			room = minf(room, maxf(GAP_LO - 0.05 - ahead, 0.0))
+	return room
+
+
+## Grow tier t of building i by d on `side` (0:+x 1:-x 2:+s 3:-s; d < 0 steps it back). A ground tier that then reaches
+## past the building's footprint (`center` / `size`, what the life, fit and air-door rules read) widens the footprint too,
+## and one stepped back from the footprint's edge brings that edge in as far as the building's other tiers allow; either
+## moves the building's frame and every offset in it the other way, so nothing else moves.
+func _grow_tier(i: int, t: int, side: int, d: float) -> void:
+	var b: Dictionary = buildings[i]
+	var tier: Dictionary = b["tiers"][t]
+	var axis := 0 if side < 2 else 1
+	var sgn := 1.0 if side % 2 == 0 else -1.0
+	var size: Vector2 = tier["size"]
+	var off: Vector2 = tier["off"]
+	size[axis] = snappedf(size[axis] + d, 0.01)
+	off[axis] = snappedf(off[axis] + sgn * d * 0.5, 0.005)
+	tier["size"] = size
+	tier["off"] = off
+	if float(tier["y0"]) > STEP_H:
+		return
+	var c: Vector2 = b["center"]
+	var fp := Rect2(c - (b["size"] as Vector2) * 0.5, b["size"])
+	var tr := tier_rect(i, tier)
+	var nfp := fp
+	if d < 0.0:
+		# The footprint's edge on this side comes in to the farthest of the building's tiers there.
+		var edge := tr.end[axis] if sgn > 0.0 else tr.position[axis]
+		for u: Dictionary in b["tiers"]:
+			var ur := tier_rect(i, u)
+			edge = maxf(edge, ur.end[axis]) if sgn > 0.0 else minf(edge, ur.position[axis])
+		var was := fp.end[axis] if sgn > 0.0 else fp.position[axis]
+		if absf(edge - was) < 0.005:
+			return
+		if sgn > 0.0:
+			nfp.size[axis] = edge - nfp.position[axis]
+		else:
+			nfp.size[axis] = nfp.end[axis] - edge
+			nfp.position[axis] = edge
+	elif fp.grow(0.005).encloses(tr):
+		return
+	else:
+		nfp = fp.merge(tr)
+	var shift := nfp.get_center() - c
+	b["center"] = c + shift
+	b["size"] = Vector2(snappedf(nfp.size.x, 0.01), snappedf(nfp.size.y, 0.01))
+	for u: Dictionary in b["tiers"]:
+		u["off"] = (u["off"] as Vector2) - shift
+	for so: Dictionary in b.get("solids", []):
+		so["off"] = (so["off"] as Vector2) - shift
+	if b.has("gable"):
+		b["gable"]["off"] = (b["gable"]["off"] as Vector2) - shift
+	if b.has("dt") and (b["dt"] as Dictionary).has("gallery_frame"):
+		var gf: Rect2 = b["dt"]["gallery_frame"]
+		b["dt"]["gallery_frame"] = Rect2(gf.position - shift, gf.size)
+
+
 # --- Mech sizes the graphs and fit rules use (CityGraphs, MissionProps) --------------------------------------
 
 const MECH_R := 2.2              ## the mech's collision capsule radius (walk_graph / court_open)
@@ -2757,6 +3522,9 @@ func checksum() -> String:
 		PlanHash.put_rect(buf, q["rect"])
 	for c: Dictionary in columns:
 		PlanHash.put(buf, [c["x"], c["s"], c["half"], c["ring_r"], c["ring_h"]])
+	for f: Dictionary in footpaths:     # only when there is any: a plan with no closed way hashes as before
+		buf.put_utf8_string("footpath:%d:%d:%d" % [int(f["axis"]), int(f["a"]), int(f["b"])])
+		PlanHash.put_rect(buf, f["rect"])
 	site.put(buf)
 	PlanHash.put(buf, [p("radius"), p("ceiling"), p("clearance"), p("walls")])
 	if section != null:

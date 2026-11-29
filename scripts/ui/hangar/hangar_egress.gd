@@ -27,6 +27,11 @@ const CYCLE := 1.4             ## the chamber cycling (pressure), amber
 const TURN_PAUSE := 0.15
 const EXIT_GAP := 0.3          ## leaving: the last mech's back this far past the outer door's wall
 const FOLLOW_GAP := 1.6        ## behind a mech that is still walking: room for both strides (legs reach past the box)
+## A hover chassis (the Wasp: landed it cannot walk) lifts off after its clamps release (phase "lift": fans spin up,
+## legs fold to dangle) and flies the same path HOVER_LIFT (bay m) over the floor, its fans tilted into the motion.
+const HOVER_LIFT := 0.5
+const LIFT_TIME := 0.8
+const HOVER_SPIN := 6.0          ## rotor rev/s in flight
 
 var walkers: Array[Walker] = []
 var groups: Array = []         ## [[Walker, ...], ...] in order
@@ -64,9 +69,12 @@ class Walker:
 	var yaw := PI
 	var v := 0.0
 	var clamp_k := 1.0
+	var hover := false         ## a hover chassis: lifts off and flies the path (no gait)
+	var lift := 0.0            ## 0 landed .. 1 at HOVER_LIFT
 
 	func setup(bay: HangarBay) -> void:
 		var id := model.chassis_id
+		hover = MechCatalog.is_hover(id)
 		var mv := MechCatalog.movement(id)
 		speed = float(mv.get("walk_speed", 12.0)) / GAME_SCALE
 		accel = float(mv.get("accel", 30.0)) / GAME_SCALE
@@ -78,7 +86,7 @@ class Walker:
 		start = Vector3(float(HangarBay.ALCOVE_X[i]), HangarBay.PLATFORM_H, HangarBay.MECH_Z)
 		pos = start
 		yaw = HangarBay.MECH_YAW
-		if dry:
+		if dry or hover:
 			return
 		var rig := MechRig.new()
 		rig.apply_chassis_rig(id)
@@ -104,7 +112,8 @@ class Walker:
 		started_at = now
 		if not dry:
 			model.time_scale = 0.0
-			gait.reset([])
+			if not hover:
+				gait.reset([])
 
 	## One step; `limit_x` is the least x the mech may walk to now (the inner door shut, the mech ahead in its lane).
 	func step(dt: float, limit_x: float) -> void:
@@ -116,6 +125,10 @@ class Walker:
 		match phase:
 			"release":
 				if phase_t >= RELEASE:
+					_next("lift" if hover else "out")
+			"lift":
+				lift = clampf(phase_t / LIFT_TIME, 0.0, 1.0)
+				if phase_t >= LIFT_TIME:
 					_next("out")
 			"out":
 				vel = _walk(lane_z - pos.z, dt) * Vector3.BACK
@@ -139,7 +152,11 @@ class Walker:
 				elif phase == "exit" and absf(pos.x - target) < 0.01 and v < 0.05:
 					pos.x = target
 					_next("out_of_sight")
-		if not dry:
+		if not dry and hover:
+			model.position = Vector3(pos.x, floor_y(pos) + HOVER_LIFT * lift * lift * (3.0 - 2.0 * lift), pos.z)
+			model.rotation.y = yaw
+			_pose_hover(dt, vel)
+		elif not dry:
 			model.position = Vector3(pos.x, move_toward(model.position.y, floor_y(pos), 1.6 * dt), pos.z)
 			model.rotation.y = yaw
 			_pose_legs(dt, vel)
@@ -155,6 +172,16 @@ class Walker:
 		if left <= 0.005:
 			v = 0.0
 		return minf(v, maxf(left, 0.0) / maxf(dt, 1e-4))
+
+	## A hover chassis in flight: the rotors spin up through the lift, the legs fold to dangle, the fans tilt into the
+	## motion (local frame: forward = -z) and the hull banks a little with it.
+	func _pose_hover(dt: float, vel: Vector3) -> void:
+		var local := model.transform.basis.inverse() * vel / maxf(speed, 0.1)
+		model.set_fan_spin(HOVER_SPIN * (lift if phase == "lift" else 1.0) if phase != "release" else 0.0)
+		model.step_fans(dt)
+		model.set_legs_pose(1.0 - lift)
+		model.set_fan_tilt(Vector2(-local.z, local.x) * 0.3)
+		model.set_bank(local.x * 0.08, local.z * 0.06)
 
 	## MechRig's leg pass on the bay floor (Gait in game metres: GAME_SCALE; LegIK per leg; bob between steps).
 	func _pose_legs(dt: float, vel: Vector3) -> void:
@@ -323,7 +350,7 @@ func _gate(g: Array) -> void:
 			w.begin(t)
 			return
 		var prev: Walker = g[n - 1]
-		if prev.phase in ["wait", "release", "out", "turn"] or t - prev.started_at < STAGGER:
+		if prev.phase in ["wait", "release", "lift", "out", "turn"] or t - prev.started_at < STAGGER:
 			return
 		var gap := Vector2(prev.pos.x - w.start.x, prev.pos.z - w.start.z).length()
 		if gap <= prev.radius + w.radius + HangarBay.TURN_GAP:
@@ -340,7 +367,7 @@ func _limit_x(w: Walker) -> float:
 	if w.phase == "walk" and not inner_open:
 		lim = HangarBay.AIRLOCK_X + w.front + 0.2
 	for o: Walker in walkers:
-		if o == w or o.lane != w.lane or o.phase in ["wait", "release", "out", "turn", "gone"] or o.pos.x >= w.pos.x:
+		if o == w or o.lane != w.lane or o.phase in ["wait", "release", "lift", "out", "turn", "gone"] or o.pos.x >= w.pos.x:
 			continue
 		var moving := o.phase in ["walk", "exit"]
 		lim = maxf(lim, o.pos.x + o.back + (FOLLOW_GAP if moving else HangarBay.SLOT_GAP * 0.6) + w.front)

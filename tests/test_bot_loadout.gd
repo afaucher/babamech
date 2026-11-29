@@ -30,8 +30,37 @@ func setup() -> void:
 		eq(archs.size(), 3, "seed %d: three bots, three archetypes" % seed_value)
 	check(sigs.size() >= 8, "loadouts vary across seeds and slots (%d different)" % sigs.size())
 	_brawlers()
+	_wasp_loadouts()
 	_accents()
 	finish()
+
+
+## Wasp hover gunship kits (via pick_for_chassis while draft): valid, deterministic, under 18 t, no item > 7 t, chin <= 6 t.
+func _wasp_loadouts() -> void:
+	var sigs := {}
+	for seed_value in range(1, 21):
+		for slot in range(1, 4):
+			var a := BotLoadout.pick_for_chassis("wasp", seed_value, slot)
+			eq(str(a), str(BotLoadout.pick_for_chassis("wasp", seed_value, slot)), "wasp seed %d slot %d: deterministic" % [seed_value, slot])
+			eq(str(a["chassis"]), "wasp", "wasp seed %d slot %d: chassis is wasp" % [seed_value, slot])
+			var l: Dictionary = a["loadout"]
+			eq(str(MechCatalog.sanitize_loadout("wasp", l, true)), str(l), "wasp seed %d slot %d: valid (%s)" % [seed_value, slot, str(l)])
+			var w_sum := 0.0
+			var guns := 0
+			for hp_id: String in l:
+				var wid := str(l[hp_id])
+				if wid == "":
+					continue
+				var wt := float(MechCatalog.weapon(wid).get("weight", 0.0))
+				check(wt <= MechCatalog.WASP_MAX_ITEM_WEIGHT, "wasp %s item %s weight %.0f <= 7" % [hp_id, wid, wt])
+				if hp_id == "belly":
+					check(wt <= 6.0, "wasp chin item %s weight %.0f <= 6" % [wid, wt])
+				w_sum += wt
+				guns += 1
+			check(w_sum <= float(MechCatalog.entry("wasp")["max_weight"]), "wasp seed %d slot %d: weight %.0f <= 18" % [seed_value, slot, w_sum])
+			check(guns >= 2, "wasp seed %d slot %d: at least two weapons (%s)" % [seed_value, slot, str(l)])
+			sigs[str(l)] = true
+	check(sigs.size() >= 4, "wasp loadouts vary across seeds and slots (%d different)" % sigs.size())
 
 
 ## A brawler-skill bot picks a close-range kit: CLOSE_ORDER archetypes, three bots three kits, no long-range weapon,

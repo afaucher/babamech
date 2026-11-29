@@ -385,7 +385,7 @@ func _bot_tick(dt: float) -> void:
 		var cb := _crew_bot(pid)
 		var m := _bot_field(cb, "mech") as Node3D   # null when the bot or its mech is gone: skipped this tick
 		var id := ""
-		if m != null and _t >= float(_bot_wait.get(pid, 0.0)) and needs_core(pid):
+		if m != null and _t >= float(_bot_wait.get(pid, 0.0)) and needs_core(pid) and (not (m is MechController) or (m as MechController).in_zone_height()):
 			id = depot_in_range(m.global_position, CLAIM_RANGE)
 		var st: Array = _bot_stand.get(pid, ["", 0.0])
 		if id == "":
@@ -428,7 +428,7 @@ func _claim_tick(dt: float) -> void:
 		return
 	var pt := drive.combat.player_target if drive.combat != null else null
 	var id := ""
-	if pt != null and not pt.disabled and _t >= _cooldown_until:
+	if pt != null and not pt.disabled and _t >= _cooldown_until and drive.mech.in_zone_height():   # a Wasp lands / hovers low to take one
 		id = depot_in_range(drive.mech.global_position, CLAIM_RANGE)
 	if id == "":
 		_stand_t = 0.0

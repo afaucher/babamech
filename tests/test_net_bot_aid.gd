@@ -11,7 +11,7 @@ extends NetTest
 const PEERS := 1
 const LINKS := ["off"]
 const NET_TIMEOUT := 220   # test_runner reads this literal
-const SEED := 19
+const SEED := 61
 const LEASH_WATCH := 12.0  ## s bot -2 is watched while the drone repairs it
 const WALK_OFF := 70.0     ## m bot -2 walks away from the held bot -1 before it is knocked down
 const WALK_TIMEOUT := 60.0

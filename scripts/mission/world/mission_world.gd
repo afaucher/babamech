@@ -306,6 +306,7 @@ func _c_gate(id: Variant, d: CityDistrict, hit: Dictionary) -> void:
 	var door := MissionGateDoor.new()
 	door.name = "MissionGate_%s" % str(id)
 	_fit(door, hit["w"], hit["g"])
+	door.bay_depth = plan_bay_depth(hit["g"])
 	door.build(d, hit["w"], hit["g"], _look(id), bay_span(d, hit["w"], hit["g"]))
 	d.add_child(door)
 	_doors[id] = door
@@ -743,9 +744,77 @@ static func plan_bay_span(plan: CityPlan, w: Dictionary, g: Dictionary) -> Vecto
 	return Vector2(maxf(x0, lo_lim), minf(x1, hi_lim))
 
 
-## plan_bay_span in gate g's door frame X (MissionGateDoor.build's span: frame X runs along u or against it by side).
+## The ENTRY bay's interior along its wall (R2.31; wall u relative to mid-gate, as plan_bay_span): the standard span
+## (plan_bay_span) widened to ENTRY_BAY_W, all of it on the free side when the standard bay was pushed off centre (beside
+## the tram tunnel: the crew's slots line the free side, ENTRY_SLOTS), else evenly; never past the deck's corners (2 m +
+## PLATE in) nor within 0.5 m + PLATE of another gate's standard bay with its plates, a tram tunnel with its plates, or a
+## collapsed gate's 2 m. Any other gate: plan_bay_span. The air door rule (plan_bay_half, in the load checksum) still
+## reads the standard span, so no air door moved: one may stand over the widened part (seeds 5, 7, 16), 21 m up, its
+## recess's floor plate above every plate of the bay (tests/test_door_fit.gd).
+static func plan_entry_span(plan: CityPlan, w: Dictionary, g: Dictionary) -> Vector2:
+	var sp := plan_bay_span(plan, w, g)
+	if str(g.get("role", "")) != "entry" or str(g.get("kind", "")) == "tram_door":
+		return sp
+	var grow := ENTRY_BAY_W - (sp.y - sp.x)
+	if grow <= 0.0:
+		return sp
+	var ga := float(g["a"])
+	var mid := (ga + float(g["b"])) * 0.5
+	var plate := MissionGateDoor.PLATE
+	var e := plan.extent
+	var across := int(w["side"]) >= 2
+	var lo_lim := (e.position.x if across else e.position.y) + 2.0 + plate - mid
+	var hi_lim := (e.end.x if across else e.end.y) - 2.0 - plate - mid
+	for g2: Dictionary in w["gates"]:
+		if g2 == g or is_equal_approx(float(g2["a"]), ga):
+			continue
+		var a2 := float(g2["a"]) - mid
+		var b2 := float(g2["b"]) - mid
+		match str(g2["kind"]):
+			"tram_door":
+				a2 -= CityWalls.TUNNEL_PLATE
+				b2 += CityWalls.TUNNEL_PLATE
+			"blast_door":
+				var sp2 := plan_bay_span(plan, w, g2)
+				var m2 := (a2 + b2) * 0.5
+				a2 = minf(a2, m2 + sp2.x - plate)
+				b2 = maxf(b2, m2 + sp2.y + plate)
+			_:
+				a2 -= 2.0
+				b2 += 2.0
+		if a2 >= sp.y:
+			hi_lim = minf(hi_lim, a2 - 0.5 - plate)
+		elif b2 <= sp.x:
+			lo_lim = maxf(lo_lim, b2 + 0.5 + plate)
+	var x0 := sp.x
+	var x1 := sp.y
+	var off := sp.x + sp.y          # > 0: pushed to +u (a tunnel on -u), < 0: to -u
+	if off < -0.01:
+		x0 -= grow
+	elif off > 0.01:
+		x1 += grow
+	else:
+		x0 -= grow * 0.5
+		x1 += grow * 0.5
+	if x0 < lo_lim:
+		x1 = minf(x1 + lo_lim - x0, maxf(hi_lim, sp.y))
+		x0 = lo_lim
+	if x1 > hi_lim:
+		x0 = maxf(x0 - (x1 - hi_lim), minf(lo_lim, sp.x))
+		x1 = maxf(hi_lim, sp.y)
+	return Vector2(minf(x0, sp.x), maxf(x1, sp.y))
+
+
+## The interior depth of gate g's staging bay (wall plane to the back wall's inner face): ENTRY_BAY_DEPTH for the entry
+## door (R2.31), MissionGateDoor.BAY_DEPTH for every other road door.
+static func plan_bay_depth(g: Dictionary) -> float:
+	return ENTRY_BAY_DEPTH if str(g.get("role", "")) == "entry" and str(g.get("kind", "")) == "blast_door" else MissionGateDoor.BAY_DEPTH
+
+
+## The bay's span (plan_entry_span: plan_bay_span, or the entry bay's) in gate g's door frame X (MissionGateDoor.build's
+## span: frame X runs along u or against it by side).
 static func bay_span(d: CityDistrict, w: Dictionary, g: Dictionary) -> Vector2:
-	var sp := plan_bay_span(d.plan, w, g)
+	var sp := plan_entry_span(d.plan, w, g)
 	return sp if _u_to_x(int(w["side"])) > 0.0 else Vector2(-sp.y, -sp.x)
 
 
@@ -1094,18 +1163,80 @@ const BAY_COLUMNS := 2.0 * SLOT_R + 0.2        ## m between a bay's two stand co
 ## SLOT_R, so a Bulwark fits each and two in line keep 1.6 m between them. A staggered layout (slot_layout) may put the
 ## far column's back slot deeper, MARGIN + SLOT_R short of the bay's back wall (21.4 m).
 const BAY_ROWS: Array[float] = [MissionGateDoor.USE_FROM + SLOT_R, MissionGateDoor.USE_TO - SLOT_R]
-const SLOT_CLEAR := 0.3                        ## m a slot's walk-out line keeps off the jambs / throat walls (per side)
+const SLOT_CLEAR := 0.3                        ## m a walk-out keeps off the jambs, walls and every other slot's idle capsule
+const SLOT_GAP := 2.0 * (SLOT_R + SLOT_CLEAR)  ## m (7.8): the least gap on a way out of the entry bay (a Bulwark + 0.6 m)
+const SLOT_TURN := 0.524                       ## rad (30 deg, cos 0.866): the most an entry slot faces away from straight out
+## The ENTRY bay (R2.31 shallow rework, 2026-11-28, the user's pick; the crew's spawn room, docs/design/city-spine.md "As
+## built: bulkhead doors"): its slots (ENTRY_SLOTS) line its back wall and its free-side wall and leave the floor between
+## them and the door open, so from every slot a pilot steers out round idle mechs in all the others through gaps of at
+## least SLOT_GAP (tests/test_bay_walkout.gd). Wider than the standard bay on the side away from the tram tunnel
+## (plan_entry_span), a little deeper; the wave-gate and exit bays keep BAY_MIN_W x BAY_DEPTH.
+const ENTRY_BAY_W := 32.0                      ## m: the entry bay's interior width (from its tram-side wall to the free side)
+const ENTRY_BAY_DEPTH := 30.0                  ## m from the door plane to the entry bay's back wall (inner face)
+## The entry bay's stand points for 2..4 mechs, in seat order (nearest the door's centre line first): Vector2(frame X, m
+## from mid-door, + toward the tram tunnel; depth, m behind the door plane), laid out on the 40 m spine's entry bay
+## (X -26.8 .. 5.2 inside, the tunnel side at +X) for Bulwarks: the first against the tunnel-side wall at the back, the next
+## along the back wall, the last two along the free-side wall; the floor in front of them clear to the door. (Searched by
+## a maximin route grid, kept as numbers: every way out keeps >= 9.2 m, a bot's walk-out legs via the centre line keep
+## >= 4.4 m off every idle Bulwark.) A bay pushed the other way mirrors them.
+const ENTRY_SLOTS := {
+	2: [Vector2(0.6, 18.0), Vector2(-15.0, 18.0)],
+	3: [Vector2(0.6, 22.0), Vector2(-12.0, 22.0), Vector2(-21.6, 11.8)],
+	4: [Vector2(0.6, 24.4), Vector2(-9.0, 24.4), Vector2(-21.0, 21.4), Vector2(-21.6, 11.8)],
+}
 
 
-## Where n (1..4) mechs stand in a bay of interior ix0..ix1 (door frame X, mid-gate 0) behind a door of clear half
-## `half` and throat half `w_out` (MissionGateDoor), in seat order: [{x, depth, aim, clear}] (aim: the frame-X point on
-## the door plane the slot faces when facing out, NAN = straight ahead; clear: the room its walk-out line keeps for a
-## SLOT_R capsule, m). Two columns BAY_COLUMNS apart as close to the door's centre line as the bay's walls allow (each slot
-## SLOT_R + MissionGateDoor.MARGIN inside them), rows BAY_ROWS (front row first; a lone mech in the front row nearest the
-## centre line; an odd last one in the -X column). Every slot walking out along its facing passes the door without
-## touching a jamb or the throat: a slot whose straight line would come within SLOT_R + SLOT_CLEAR of one (_walk_room)
-## turns to face the door-plane point that keeps its line clearest of them. Plan data only (tests read it, no scene).
-static func slot_layout(ix0: float, ix1: float, half: float, w_out: float, n: int) -> Array:
+## Where n (1..4) mechs stand in a bay of interior ix0..ix1 (door frame X, mid-gate 0) and `depth` m deep behind a door
+## of clear half `half` and throat half `w_out` (MissionGateDoor), facing out, in seat order: [{x, depth, aim}] (aim: the
+## frame-X point on the door plane the slot faces, NAN = straight ahead). A lone mech: on the door's centre line (as near as
+## the bay allows) in the front row (BAY_ROWS[0]), straight out. Two to four: ENTRY_SLOTS (mirrored when the bay is pushed
+## to -X instead), each facing mid-door, at most SLOT_TURN off straight out; grid_layout when they do not fit the bay
+## (SLOT_R + MARGIN inside its walls and back). Plan data only (tests read it, no scene).
+static func slot_layout(ix0: float, ix1: float, half: float, w_out: float, n: int, depth: float = MissionGateDoor.BAY_DEPTH) -> Array:
+	n = clampi(n, 1, 4)
+	var lo := ix0 + MissionGateDoor.MARGIN + SLOT_R
+	var hi := ix1 - MissionGateDoor.MARGIN - SLOT_R
+	if n == 1:
+		return [_slot(Vector2(clampf(0.0, lo, hi), BAY_ROWS[0]), ix0, ix1, half, w_out)]
+	var flip := -1.0 if ix1 > -ix0 else 1.0       # the tight (tunnel) side is the one nearer mid-door
+	var out := []
+	for p: Vector2 in ENTRY_SLOTS[n]:
+		var x := p.x * flip
+		if x < lo - 1e-3 or x > hi + 1e-3 or p.y < BAY_ROWS[0] - 1e-3 or p.y > depth - MissionGateDoor.MARGIN - SLOT_R + 1e-3:
+			return grid_layout(ix0, ix1, half, w_out, n)
+		var turn := clampf(atan2(-x, p.y), -SLOT_TURN, SLOT_TURN)
+		out.append({"x": x, "depth": p.y, "aim": NAN if absf(x) < 1e-3 else x + tan(turn) * p.y})
+	return out
+
+
+## The door's solid edges a walk-out meets (frame X, depth behind the door plane; negative in front), as built by
+## MissionGateDoor (_build_collision) and the cut wall: both jambs' faces (x = +-half, from the plane to FRAME_OUT + 0.4 m
+## out: the lintel's reach), the wall plane's step out to the throat (+-w_out), the throat walls through the wall's
+## thickness, and on each side either the room's front wall (at WALL_THICK, out to the room's wall) and its side wall, or,
+## where the room is narrower than the throat, the closing block's face 1 m short of the wall's back (MissionGateDoor:
+## WALL_THICK - 1) and the room's side wall from there; side walls run to z_to.
+static func _door_walls(ix0: float, ix1: float, half: float, w_out: float, z_to: float) -> Array:
+	var front := -(MissionGateDoor.FRAME_OUT + 0.4)
+	var wt := CityWalls.WALL_THICK
+	var segs := []
+	for k: float in [-1.0, 1.0]:
+		var edge := ix1 if k > 0.0 else ix0
+		segs.append([Vector2(k * half, front), Vector2(k * half, 0.0)])
+		segs.append([Vector2(k * half, 0.0), Vector2(k * w_out, 0.0)])
+		var zs := wt if k * edge >= w_out else wt - 1.0
+		segs.append([Vector2(k * w_out, 0.0), Vector2(k * w_out, zs)])
+		segs.append([Vector2(k * w_out, zs), Vector2(edge, zs)])
+		segs.append([Vector2(edge, zs), Vector2(edge, maxf(z_to, zs))])
+	return segs
+
+
+## THE GRID (the exit bay's slots, facing in; slot_layout's fallback when ENTRY_SLOTS do not fit a bay): two columns
+## BAY_COLUMNS apart as close to the door's centre line as the bay's walls allow (each slot SLOT_R +
+## MissionGateDoor.MARGIN inside them), rows BAY_ROWS (front row first; a lone mech in the front row nearest the centre
+## line; an odd last one in the -X column). Every slot walking out along its facing passes the door without touching a
+## jamb or the throat (other slots standing in the way are not checked): a slot whose straight line would come within
+## SLOT_R + SLOT_CLEAR of one (_walk_room) turns to face the door-plane point that keeps its line clearest of them.
+static func grid_layout(ix0: float, ix1: float, half: float, w_out: float, n: int) -> Array:
 	n = clampi(n, 1, 4)
 	var lo := ix0 + MissionGateDoor.MARGIN + SLOT_R
 	var hi := ix1 - MissionGateDoor.MARGIN - SLOT_R
@@ -1210,12 +1341,12 @@ static func _seg_dist(a: Vector2, b: Vector2, c: Vector2, d: Vector2) -> float:
 			minf(Geometry2D.get_closest_point_to_segment(a, c, d).distance_to(a), Geometry2D.get_closest_point_to_segment(b, c, d).distance_to(b)))
 
 
-## Stand points for n (1..4) mechs inside door `id`'s bay, in seat order (slot_layout: two columns BAY_COLUMNS apart as
-## near the door's centre line as the bay allows, rows BAY_ROWS behind the door plane), 0.3 m above the floor (on the
-## ring circle), each fitting the widest capsule (SLOT_R). `facing_out`: facing out through the door into the map (the
-## entry spawn), each slot aimed so its straight walk passes the opening clear of the jambs; else facing in, away from the
-## door (the exit bay). Global in the tree, district-local otherwise (as source_bay). [] for an id without a bay. A lift:
-## its car (_car_slots). (CityStack.entry_bay_slots: the same rule for the entry bay.)
+## Stand points for n (1..4) mechs inside door `id`'s bay, in seat order, 0.3 m above the floor (on the ring circle),
+## each fitting the widest capsule (SLOT_R). `facing_out`: facing out through the door into the map (the entry spawn):
+## slot_layout (a lone mech on the centre line in the front row; 2..4 on the fan, each facing a point in the doorway, its
+## straight walk-out clear of the door and of idle mechs in every other slot); else facing in, away from the door (the
+## exit bay): grid_layout (two columns BAY_COLUMNS apart, rows BAY_ROWS). Global in the tree, district-local otherwise (as
+## source_bay). [] for an id without a bay. A lift: its car (_car_slots). (CityStack.entry_bay_slots: the entry bay's.)
 func bay_slots(id: Variant, n: int, facing_out: bool = true) -> Array[Transform3D]:
 	var out: Array[Transform3D] = []
 	if _doors.get(id) is MissionLiftDoor:
@@ -1227,7 +1358,9 @@ func bay_slots(id: Variant, n: int, facing_out: bool = true) -> Array[Transform3
 		return out       # a side-wall gate (no entry / exit door stands there)
 	var d := door.get_parent() as CityDistrict
 	var to_space := d.global_transform if d.is_inside_tree() else Transform3D.IDENTITY
-	for sl: Dictionary in slot_layout(door.ix0, door.ix1, door.half, door.w_out, n):
+	var lay := slot_layout(door.ix0, door.ix1, door.half, door.w_out, n, door.bay_depth) if facing_out \
+			else grid_layout(door.ix0, door.ix1, door.half, door.w_out, n)
+	for sl: Dictionary in lay:
 		var a := door.arc(float(sl["x"]), float(sl["depth"]))
 		var p := d.ring.arc_to_world(a.x, a.y, 0.3)
 		var dir := d.ring.tangent_at(p) * signf(door.arc_in.y) * (1.0 if facing_out else -1.0)     # an arc-end wall's door: along s
@@ -1476,7 +1609,7 @@ func source_bay(id: Variant) -> Dictionary:
 	var d := door.get_parent() as CityDistrict
 	var geo := CityGeo.new(d.ring)
 	var to_space := d.global_transform if d.is_inside_tree() else Transform3D.IDENTITY
-	var mid_depth := (MissionGateDoor.USE_FROM + MissionGateDoor.USE_TO) * 0.5
+	var mid_depth := (MissionGateDoor.USE_FROM + door.use_to()) * 0.5
 	var c := door.arc(door.icenter, mid_depth)
 	var ex := door.arc(0.0, -EXIT)
 	var frame := to_space * door.transform
@@ -1485,8 +1618,8 @@ func source_bay(id: Variant) -> Dictionary:
 	return {"ok": true, "deck": k, "frame": frame, "center": to_space * geo.g_point(c.x, c.y, 0.0),
 			"x": c.x, "s": c.y, "h": 0.0, "origin": c, "out": door.arc_in, "facing": frame.basis.z.normalized(),
 			"exit": to_space * geo.g_point(ex.x, ex.y, 0.0), "half_width": hw, "width": hw * 2.0,
-			"depth_from": MissionGateDoor.USE_FROM, "depth_to": MissionGateDoor.USE_TO,
-			"depth": MissionGateDoor.USE_TO - MissionGateDoor.USE_FROM, "height": door.clear_height(),
+			"depth_from": MissionGateDoor.USE_FROM, "depth_to": door.use_to(),
+			"depth": door.use_to() - MissionGateDoor.USE_FROM, "height": door.clear_height(),
 			"door_w": door.half * 2.0, "door_h": door.gh, "door": door.arc_mid,
 			"door_s": door.arc_mid.x if absf(door.arc_in.x) > 0.5 else door.arc_mid.y,
 			"edge": CityPlan.SIDE_EDGE[side] if side >= 0 else "", "offset": door.icenter}

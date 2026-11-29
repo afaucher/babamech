@@ -211,3 +211,37 @@ f321076ebd6e98f1 unchanged). Drawn per instance: the tree and planter MultiMeshe
 unchanged; standing, falling, down and shoved states are the same instance with the same tint on every machine. Tested
 in test_city_props (`_tree_tint`). Shots: `city-variety/trees_before_avenue.png` (no jitter), `trees_jitter_avenue.png`,
 `trees_jitter_park.png`. Fixed plaza planters (part of the furniture mesh) keep the plain greens.
+
+## No building gap between 3 and 5 m (2026-11-28, playtest R2.30c, user rule)
+
+**Rule:** no gap between two buildings may have a clear width in [3, 5) m anywhere over the height the two share (more
+than 2.2 m of it): too narrow for a mech (the Strider's capsule is 4.4 m) yet wide enough to walk or drop into and wedge
+(`collision-survey.md` "Layout"). A gap is either under 3 m (a slit or footpath no mech enters) or at least 5 m. Widths
+are measured as the mech meets them: across x the ground gap; across s the ground gap minus (frame s difference) x h /
+radius, since walls standing radially lean together; whatever fills a slot's mouth (a pillar core inside its own tower)
+is taken off (`CityPlan.gap_between`, `gap_open`, `building_gaps`; the test oracle `GapCheck` measures it apart).
+
+**How** (`CityPlan`, section "Building gaps", `_finish`): after `_make_jumpable`, `_close_lot_gaps` moves the two LOTS'
+facing edges into the lot gap and shapes both buildings again (setback, lean), so every lot rule holds (lots apart, a
+building inside its lot, a tall box's top too); downtown bases move their envelope and the base parts on that edge with
+the lot. After the tiers are built, `_close_gaps` grows an upper tier (a setback floor, penthouse, stair bulkhead, plant
+room) toward the neighbour within the tier it stands on. A gap closes to a **slit** (1.0 m: the two lots touch, as in any
+row of the plan) when the two buildings stand in one row (their walls overlap along 75 % of the longer) or the slot is a
+dead end, else to a **footpath** (2.4 m, `CityPlan.footpaths`) when it is open at both ends. A face never moves so far that
+another gap in front of it narrows into the band; where a gap cannot close (another lot, an alley, a core or shaft
+opposite), one face steps back until it is 5 m wide ("open"; the building stays at least 9 m deep). Nothing is ever cut
+from a gap of 5 m or more. Param `gap_close` (default 1; 0 = the plan before the rule, lab only).
+
+**Causes measured** (section seeds 1-100, default stack, every deck, and stand-alone 1-20; `tests/gap_survey_probe.gd`):
+before, 22633 facing tier pairs in the band (21898 at ground): the 3 m lot gaps of `_split` (8752) and of the pillar
+carve `_carve` / `_carve_geom` (8437), downtown bases 3.5 m apart (4696, the same carve plus `DT_INNER`), upper tiers set
+back from a near neighbour or a bulkhead 1.5 m from a taller wall (735), a 4.5 m split gap with lean (13). After: 0;
+8214 footpaths over 300 section decks; gaps of 5-7.5 m (left as they are) 7363 -> 8814 tier pairs (step-backs and the
+closed walls' cores now seen past them). Section plan generation 12.8 -> 26 ms a deck (headless mean).
+
+**Footpaths** are paved as the block's sidewalk slab (no new drawing), carry no props (no prop layout places any between
+buildings), are in no mech graph (`CityGraphs.court_open` and SiteFit's masks block them; no walk-graph edge runs between
+buildings) and are not used by pedestrian life either (LifePlan routes along the walkways and doors, never between
+buildings; unchanged). Shots (seed 2 deck 1, lab cameras `gap_slit` / `gap_footpath`, `gap_close=0` before):
+`city-variety/gap_before.png` -> `gap_after_merge.png` (a 4 m slot between two buildings of one row closed to a slit),
+`gap_before_footpath.png` -> `gap_after_footpath.png` (a through slot narrowed to a 2.4 m footpath).

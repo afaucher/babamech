@@ -2,8 +2,8 @@ extends TestCase
 ## The Wasp's hover branch of MechController (docs/design/wasp-hover.md section 1; build step 1). Flat world (+Y up,
 ## gravity 22), a real Wasp (MechSpawn.make(..., drafts = true)), real physics frames (the runner's fixed step; the
 ## step-rate section switches Engine.physics_ticks_per_second to 30 / 120 and back; nothing timed on the wall clock).
-##  - catalog / hooks for all three chassis (can_fly, working_fans, altitude, headroom, grounded), the game gate (no
-##    drafts: a Wasp request gives the Strider), the lab's defaults = the catalog's numbers;
+##  - catalog / hooks for all three chassis (can_fly, working_fans, altitude, headroom, grounded), the game path (no
+##    drafts: a Wasp request gives the Wasp), the lab's defaults = the catalog's numbers;
 ##  - top speeds (cruise forward / strafe, boost), half-turn time, climb and descend rates, the drift stop distance;
 ##  - the height hold: over flat ground, over a 12 m block (rises before it, never touches its wall, comes back down,
 ##    bounded vertical accel, no oscillation), over a 30 m block (gets over it);
@@ -130,11 +130,11 @@ func _hooks(strider: MechController, bulwark: MechController, gate: MechControll
 	var mv := MechCatalog.movement("wasp", true)
 	for k: String in MechCatalog.MOVEMENT_KEYS + MechCatalog.HOVER_KEYS:
 		near(float(w.get(k)), float(mv[k]), 1e-6, "Wasp %s from the catalog" % k)
-	# The game's gate: without drafts a Wasp request is a Strider, controller and model.
-	eq(gate.chassis_id, "strider", "MechSpawn without drafts gives the Strider for the Wasp")
-	check(not gate.hover_mode, "and it walks")
-	eq(MechSpawn.rig_of(gate).model.chassis_id, "strider", "and its model is the Strider")
-	check(not MechCatalog.CHASSIS.has("wasp") and not "wasp" in MechCatalog.CHASSIS_ORDER, "the Wasp is still a draft")
+	# The game's path (no drafts): the Wasp is playable since steps 4+6, controller and model.
+	eq(gate.chassis_id, "wasp", "MechSpawn without drafts gives the Wasp")
+	check(gate.hover_mode, "and it flies")
+	eq(MechSpawn.rig_of(gate).model.chassis_id, "wasp", "and its model is the Wasp")
+	check(MechCatalog.CHASSIS.has("wasp") and "wasp" in MechCatalog.CHASSIS_ORDER, "the Wasp is playable")
 	# The lab's sliders start at the catalog's numbers.
 	for p: Dictionary in HoverLab.PARAMS:
 		var id := str(p["id"])

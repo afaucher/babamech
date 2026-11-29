@@ -18,15 +18,26 @@ extends Control
 
 const LAB_SCENE := "res://scenes/lab.tscn"
 const LAUNCH_ALERT_TIME := 2.5   ## seconds of bay alert between Launch and the mission loading
-const PANEL_W := 560.0           ## the menu panel's width (the bay preview takes the rest)
+const PANEL_W := 560.0           ## the menu panel's width on the 1600x900 canvas (panel_width: PANEL_MIN..PANEL_MAX)
+const PANEL_MIN := 500.0         ## ... never narrower (a 1280x720 or 1024x768 window: the canvas is the window)
+const PANEL_MAX := 620.0         ## ... never wider (ultrawide)
+const WIDE_PANEL := 820.0        ## the hangar / settings in two columns (wide()): 780 px of bay left on 1600x900
+const BAY_ASPECT := 0.78         ## the bay preview's narrowest width / height (the 4-mech frame leaves the bay below ~0.72)
+const PANEL_FLOOR := 420.0       ## the panel never gets narrower than this (a 1024x768 window); rows stack below NARROW
+const NARROW := 480.0            ## a panel narrower than this stacks its rows (label above the control)
+const WIDE_SCREENS := ["hangar", "settings"]
 const FONT := 18                 ## the panel's base text: rows, pickers, crew lines
 const NOTE_FONT := 15            ## notes and hints (the smallest text in the menu)
 const SECTION_FONT := 16         ## section heads (CREW, MECH, LOADOUT, ...)
-const ROW_LABEL_W := 190.0       ## the label column of a settings / loadout row
+const ROW_LABEL_W := 170.0       ## the label column of a settings / loadout row
+const COL_LABEL_W := 130.0       ## ... in a two-column screen (long labels wrap) COL_LABEL_W := 130.0       ## ... in a two-column screen (long labels wrap)
 const ROW_H := 40.0              ## the height of a picker row
 
 var screen := ""
 var settings: Dictionary = {}
+var left_panel: PanelContainer   ## the menu panel (its width follows the canvas: panel_width)
+var _into: Container             ## the column the widget helpers add to while a screen is built in columns (_box)
+var slot_details: Dictionary = {}   ## hangar: hardpoint id -> the Label under its picker (the weapon's numbers)
 var stage: MechStage
 var panel_box: VBoxContainer
 var footer: VBoxContainer       ## pinned below panel_box's scroll (the screen's main actions)
@@ -91,8 +102,12 @@ func _ready() -> void:
 	var row := HBoxContainer.new()
 	row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(row)
+	UiScale.apply(get_window(), UiScale.MENU_FLOOR)   # text never below its nominal size (1280x720, 4:3)
+	get_window().size_changed.connect(_on_window_resized)
 	var left := PanelContainer.new()
-	left.custom_minimum_size = Vector2(PANEL_W, 0)
+	left.name = "MenuPanel"
+	left_panel = left
+	left.custom_minimum_size = Vector2(panel_width(), 0)
 	var type := Theme.new()   # the panel's base text size (R2.16): every row, picker and checkbox without its own
 	type.default_font_size = FONT
 	left.theme = type
@@ -181,12 +196,75 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	var win := get_window()
+	if win != null and win.size_changed.is_connected(_on_window_resized):
+		win.size_changed.disconnect(_on_window_resized)
+	UiScale.reset(win)   # the mission (and the lab) keep the 1600x900 base
 	var audio := AudioDirector.of(self)
 	if audio != null and audio.music != null:
 		if audio.music.ambience_mode == "hangar":
 			audio.music.set_ambience("off")
 		if audio.music.music_mode == "hangar":
 			audio.music.set_mode("off")
+
+
+## The menu panel's width for the current canvas and screen: 35 % of it, within PANEL_MIN..PANEL_MAX (560 on 1600x900);
+## the hangar and settings in two columns (WIDE_PANEL) when the bay keeps at least BAY_MIN beside them (wide()).
+func panel_width() -> float:
+	var c := get_viewport_rect().size if is_inside_tree() else Vector2(UiScale.BASE)
+	var w := WIDE_PANEL if wide() else clampf(roundf(c.x * 0.35), PANEL_MIN, PANEL_MAX)
+	# The bay preview keeps at least BAY_ASPECT (width / height): narrower, its 4-mech frame backs out of the bay.
+	return maxf(minf(w, c.x - BAY_ASPECT * c.y), PANEL_FLOOR)
+
+
+## The hangar / settings screen in two columns: everything fits the 900 px canvas without scrolling (1080p, 4K,
+## ultrawide). Needs room for WIDE_PANEL beside a bay of BAY_ASPECT; a smaller canvas (1280x720, 4:3) keeps one
+## scrolling column.
+func wide() -> bool:
+	if not (screen in WIDE_SCREENS) or not is_inside_tree():
+		return false
+	var c := get_viewport_rect().size
+	return c.x - WIDE_PANEL >= BAY_ASPECT * c.y
+
+
+## Where the widget helpers add to: the current column while a screen is built in columns, else the panel.
+func _box() -> Container:
+	return _into if _into != null and is_instance_valid(_into) else panel_box
+
+
+## Two columns under what is already in the panel; the helpers then add to `_into` (set it to one of these).
+func _columns() -> Array[VBoxContainer]:
+	var row := HBoxContainer.new()
+	row.name = "Columns"
+	row.add_theme_constant_override("separation", 28)
+	panel_box.add_child(row)
+	var out: Array[VBoxContainer] = []
+	for i in 2:
+		var c := VBoxContainer.new()
+		c.name = "Column%d" % (i + 1)
+		c.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		c.add_theme_constant_override("separation", 10)
+		row.add_child(c)
+		out.append(c)
+	return out
+
+
+## The window changed size: the canvas follows (UiScale floor), the panel width and the debrief board re-fit.
+func _on_window_resized() -> void:
+	UiScale.apply(get_window(), UiScale.MENU_FLOOR)
+	_relayout.call_deferred()
+
+
+func _relayout() -> void:
+	if not is_inside_tree():
+		return
+	if screen in WIDE_SCREENS and (panel_box.get_node_or_null("Columns") != null) != wide():
+		show_screen(screen)   # one column <-> two columns
+		return
+	if left_panel != null:
+		left_panel.custom_minimum_size.x = panel_width()
+	if screen == "debrief" and debrief_board != null and is_instance_valid(debrief_board):
+		_place_debrief()
 
 
 func show_screen(s: String) -> void:
@@ -220,14 +298,20 @@ func show_screen(s: String) -> void:
 	resolution_pick = null
 	resolution_ids = []
 	btn_next = null
+	slot_details.clear()
 	if s != "debrief":
 		_close_debrief()
+	panel_box.visible = true
+	_into = null
+	if left_panel != null:
+		left_panel.custom_minimum_size.x = panel_width()   # this screen's width (two columns or one)
 	match s:
 		"settings": _build_settings()
 		"hangar": _build_hangar()
 		"debrief": _build_debrief()
 		"busy": _build_busy()
 		_: _build_main()
+	_into = null
 	_refresh_stage()
 
 
@@ -253,6 +337,24 @@ func _build_main() -> void:
 
 func _build_settings() -> void:
 	_title("Settings", 40)
+	# Two columns when wide (pilot, audio, network | video): no scrolling at 1080p / 4K / ultrawide.
+	var cols: Array[VBoxContainer] = []
+	if wide():
+		cols = _columns()
+	if not cols.is_empty():
+		_into = cols[0]
+	_settings_pilot()
+	if not cols.is_empty():
+		_settings_audio_net()
+		_into = cols[1]
+	_settings_video()
+	if cols.is_empty():
+		_settings_audio_net()
+	_into = null
+	btn_back = _button("Back", func() -> void: show_screen("hangar" if Session.online() else "main"), footer)
+
+
+func _settings_pilot() -> void:
 	_section("Pilot")
 	name_edit = LineEdit.new()
 	# Empty field: show the name the crew actually sees (a run-only --net-name, the Steam persona, else "Pilot").
@@ -266,13 +368,16 @@ func _build_settings() -> void:
 		func(i: int) -> void: _set_profile("head", MechCatalog.HEAD_ORDER[i]))
 	_row("Head", head_pick)
 	_row("Accent", _accent_swatches())
+
+
+func _settings_video() -> void:
 	_section("Video")
 	display_pick = _option(["Windowed", "Fullscreen"], 1 if bool(settings["fullscreen"]) else 0, func(i: int) -> void:
 		_set_setting("fullscreen", i == 1)
 		_mark_resolution())
 	_row("Display", display_pick)
 	resolution_ids = [""]
-	var res_labels: Array = ["Default window (%s)" % GameSettings.resolution_label(GameSettings.DEFAULT_WINDOW)]
+	var res_labels: Array = ["Default (%s)" % GameSettings.resolution_label(GameSettings.DEFAULT_WINDOW)]
 	for r: Vector2i in GameSettings.resolution_list(GameSettings.screen_size()):
 		resolution_ids.append(GameSettings.resolution_id(r))
 		res_labels.append(GameSettings.resolution_label(r))
@@ -297,6 +402,9 @@ func _build_settings() -> void:
 	quality_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	btn_restart = _button("Restart now", func() -> void: GraphicsQuality.restart(get_tree()))
 	_update_graphics_note()
+
+
+func _settings_audio_net() -> void:
 	_section("Audio")
 	for k in [["master", "Master"], ["music", "Music"], ["sfx", "Effects"]]:
 		var key: String = k[0]
@@ -309,8 +417,6 @@ func _build_settings() -> void:
 			if Session.online() and Session.hosting:
 				Session.set_link(presets[i])))
 	_text("Applies to crews you host.", NOTE_FONT, Color(0.6, 0.62, 0.65))
-	_gap(12)
-	btn_back = _button("Back", func() -> void: show_screen("hangar" if Session.online() else "main"))
 
 
 ## The settings note under the graphics rows: the GPU (and what auto picks for it), the renderer state; Restart now only
@@ -331,11 +437,19 @@ func _update_graphics_note() -> void:
 
 
 func _build_hangar() -> void:
+	# Two columns when wide (title, crew, mech, loadout totals | the loadout with each slot's numbers): the whole hangar
+	# fits the 900 px canvas (1080p, 4K, ultrawide) with no scrolling. One scrolling column on a small canvas (1280x720, 4:3).
+	var cols: Array[VBoxContainer] = []
+	if wide():
+		cols = _columns()
+		_into = cols[0]
 	_title("Hangar", 40)
-	_text("Pre-mission: pick your mech and loadout.", 17, Color(0.7, 0.72, 0.75))
+	if cols.is_empty():
+		_text("Pre-mission: pick your mech and loadout.", 17, Color(0.7, 0.72, 0.75))
 	_section("Crew")
 	crew_list = VBoxContainer.new()
-	panel_box.add_child(crew_list)
+	crew_list.add_theme_constant_override("separation", 6)
+	_box().add_child(crew_list)
 	_fill_crew()
 	var client_ff := Session.online() and not Session.hosting
 	ff_check = _check(Session.friendly_fire if client_ff else bool(settings["friendly_fire"]), func(v: bool) -> void:
@@ -355,6 +469,13 @@ func _build_hangar() -> void:
 			show_screen("hangar"))
 	_row("Chassis", chassis_pick)
 	_text(str(MechCatalog.chassis(str(settings["chassis"]))["blurb"]), NOTE_FONT, Color(0.6, 0.62, 0.65))
+	stats_label = Label.new()
+	stats_label.name = "LoadoutTotals"
+	stats_label.add_theme_font_size_override("font_size", 16)
+	stats_label.add_theme_constant_override("line_spacing", 4)
+	stats_label.add_theme_color_override("font_color", Color(0.82, 0.84, 0.86))
+	if not cols.is_empty():
+		_into = cols[1]
 	_section("Loadout")
 	var loadout := _loadout()
 	for hp: Dictionary in MechCatalog.chassis(str(settings["chassis"]))["hardpoints"]:
@@ -373,30 +494,71 @@ func _build_hangar() -> void:
 			_push_profile()
 			_update_stats()
 			_refresh_stage()
-			_play_mount_sfx(chosen))
+			_play_mount_sfx(chosen)
+			if slot_details.has(hp_id):
+				(slot_details[hp_id] as Label).text = weapon_detail(chosen, key))
+		for i in ids.size():
+			pick.set_item_tooltip(i, _weapon_tip(str(ids[i])))
 		weapon_picks[hp_id] = pick
-		_row(str(hp["label"]), pick)
-	_gap(4)
-	stats_label = Label.new()
-	stats_label.add_theme_font_size_override("font_size", 16)
-	stats_label.add_theme_constant_override("line_spacing", 4)
-	stats_label.add_theme_color_override("font_color", Color(0.82, 0.84, 0.86))
-	panel_box.add_child(stats_label)
+		_stacked(str(hp["label"]), pick)   # the picker gets the column's full width: its labels never clip
+		var detail := _text(weapon_detail(str(loadout.get(hp_id, "")), key), NOTE_FONT, Color(0.66, 0.7, 0.74))
+		detail.name = "Detail_" + hp_id
+		slot_details[hp_id] = detail
+	if cols.is_empty():
+		_gap(4)
+		_box().add_child(stats_label)
+	else:   # the loadout totals stay with the mech; the loadout column holds only the slots
+		cols[0].add_child(stats_label)
+	_into = null
 	_update_stats()
 	if note != "":
 		_text(note, NOTE_FONT, Color(1.0, 0.75, 0.4))
 	var client := Session.online() and not Session.hosting
 	btn_launch = _button("Waiting for the host to launch" if client else "Launch mission", _on_launch, footer)
 	btn_launch.disabled = client
+	# Secondary actions share one row under Launch (denser footer).
+	var actions := HBoxContainer.new()
+	actions.name = "Actions"
+	actions.add_theme_constant_override("separation", 10)
+	footer.add_child(actions)
 	if Session.can_invite():
-		_button("Invite crew (Steam)", func() -> void: Session.invite_crew(), footer)
-	_button("Settings", func() -> void: show_screen("settings"), footer)
-	btn_leave = _button("Leave crew" if Session.online() else "Back", _on_leave, footer)
+		_button("Invite", func() -> void: Session.invite_crew(), actions).tooltip_text = "Invite Steam friends to the crew."
+	_button("Settings", func() -> void: show_screen("settings"), actions)
+	btn_leave = _button("Leave crew" if Session.online() else "Back", _on_leave, actions)
+	for b: Node in actions.get_children():
+		(b as Control).size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
+
+## A loadout slot's numbers, shown whole under its picker (hangar rescale: the picker's own text is short): damage (x
+## salvo), fire rate, range, ammo, heat; equipment: its key, heat per use, charges, or what a passive item does.
+static func weapon_detail(w: String, key: int = 5) -> String:
+	if w == "":
+		return "Empty slot."
+	var d := MechCatalog.weapon(w)
+	if MechCatalog.is_equipment(w):
+		if str(d.get("equipment", "")) == "passive":
+			return "%.0f t. %s" % [float(d["weight"]), str(d.get("note", "")).trim_suffix(".")]
+		return "%.0f t, key %d, %.0f heat per use, %d per mission." % [float(d["weight"]), key, float(d["active_heat"]),
+			int(d.get("charges", 0))]
+	var parts: Array = []
+	var dmg := float(d.get("damage", 0.0))
+	var salvo := int(d.get("salvo", 1))
+	parts.append(("%s x%d dmg" % [_num(dmg), salvo]) if salvo > 1 else ("%s dmg" % _num(dmg)))
+	if float(d.get("rate", 0.0)) > 0.0:
+		parts.append("%s/s" % _num(float(d["rate"])))
+	if float(d.get("range", 0.0)) > 0.0:
+		parts.append("%.0f m" % float(d["range"]))
+	var ammo := int(d.get("ammo", -1))
+	parts.append("ammo %s" % ("unlimited" if ammo < 0 else str(ammo)))
+	parts.append("%s heat/s, %s per shot" % [_num(float(d["passive_heat"])), _num(float(d["active_heat"]))])
+	return "  ".join(parts)
+
+
+static func _num(v: float) -> String:
+	return str(roundi(v)) if is_equal_approx(v, roundf(v)) else "%.1f" % v
 
 ## The debrief (R2.15a): the menu panel names the outcome and holds Next; the board stands over the bay.
 func _build_debrief() -> void:
-	var t := DebriefStats.table(NetMission.last_debrief)
 	_title("Debrief", 40)   # the outcome and time are on the board only
 	_text("Highlighted: the crew's best in that row.", NOTE_FONT, Color(0.6, 0.62, 0.65))
 	_text("Next takes the crew back to the loadout for the next mission.", NOTE_FONT, Color(0.6, 0.62, 0.65))
@@ -408,14 +570,34 @@ func _build_debrief() -> void:
 		debrief_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		add_child(debrief_layer)
 		debrief_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		debrief_layer.add_theme_constant_override("margin_left", int(PANEL_W) + 28)
-		for side in ["right", "top", "bottom"]:
-			debrief_layer.add_theme_constant_override("margin_" + side, 28)
 		debrief_board = DebriefBoard.new()
 		debrief_board.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 		debrief_board.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 		debrief_layer.add_child(debrief_board)
 		move_child(debrief_layer, status_label.get_index())   # under the status line and the invite prompt
+	_place_debrief()
+
+
+const DEBRIEF_MARGIN := 28
+
+## Fit the board: over the bay, right of the menu panel, when it fits there at its minimum column widths; else across the
+## whole screen above the footer (Next stays reachable), with the panel's notes hidden under it. Re-run on resize.
+func _place_debrief() -> void:
+	var t := DebriefStats.table(NetMission.last_debrief)
+	var canvas := get_viewport_rect().size
+	var m := float(DEBRIEF_MARGIN)
+	var cols := (t["columns"] as Array).size()
+	var rows := (t["rows"] as Array).size()
+	var right := DebriefBoard.fit(cols, rows, canvas.x - panel_width() - 2.0 * m, canvas.y - 2.0 * m)
+	var wide := not bool(right["ok"])
+	var reserve := footer.get_combined_minimum_size().y + 2.0 * m if wide else 0.0
+	var f := right if not wide else DebriefBoard.fit(cols, rows, canvas.x - 2.0 * m, canvas.y - 2.0 * m - reserve)
+	debrief_layer.add_theme_constant_override("margin_left", int(m if wide else panel_width() + m))
+	debrief_layer.add_theme_constant_override("margin_right", int(m))
+	debrief_layer.add_theme_constant_override("margin_top", int(m))
+	debrief_layer.add_theme_constant_override("margin_bottom", int(m + reserve))
+	panel_box.visible = not wide   # the notes would sit under the board
+	debrief_board.use_fit(f)
 	debrief_board.show_table(t)
 
 
@@ -757,13 +939,18 @@ func _loadout() -> Dictionary:
 
 
 static func _weapon_label(w: String, key: int = 5) -> String:
+	# Short enough to read whole on the picker at the narrowest panel (hangar rescale); the item's tooltip has the note.
 	var d := MechCatalog.weapon(w)
 	if MechCatalog.is_equipment(w):
 		if str(d.get("equipment", "")) == "passive":
-			return "%s  (%.0ft, passive: %s)" % [d["name"], d["weight"], str(d.get("note", "")).trim_prefix("Passive: ").trim_suffix(".")]
-		return "%s  (%.0ft, key %d, %.0f heat per use, %d per mission)" % [d["name"], d["weight"], key, d["active_heat"],
-			int(d.get("charges", 0))]
-	return "%s  (%.0ft, %.1f heat/s, %.0f per shot)" % [d["name"], d["weight"], d["passive_heat"], d["active_heat"]]
+			return "%s  (%.0ft, passive)" % [d["name"], d["weight"]]
+		return "%s  (%.0ft, key %d)" % [d["name"], d["weight"], key]
+	return "%s  (%.0ft)" % [d["name"], d["weight"]]   # the numbers are on the slot's detail line (weapon_detail)
+
+
+## The picker item's tooltip: the catalog's note (what a passive item does, how a weapon behaves).
+static func _weapon_tip(w: String) -> String:
+	return str(MechCatalog.weapon(w).get("note", "")) if w != "" else ""
 
 
 ## loadout_stats with the equipment's cooling bonus (the radiator, loadout_stats' `cooling_bonus`) added to cooling:
@@ -798,8 +985,9 @@ func _fill_crew() -> void:
 		var l := Label.new()
 		var bot := bool(e.get("bot", false))
 		if bot:   # its mech is picked at launch from the mission seed (BotLoadout)
-			l.text = "%d  %s   %s head, bot (%s), picks its mech at launch" % [int(e["seat"]), str(e["name"]),
-				MechCatalog.head_name(str(e["head"])), str(e.get("skill", NetSession.BOT_SKILL))]
+			l.text = "%d  %s   bot, %s" % [int(e["seat"]), str(e["name"]), str(e.get("skill", NetSession.BOT_SKILL))]
+			l.tooltip_text = "%s head. Picks its own mech and loadout at launch." % MechCatalog.head_name(str(e["head"]))
+			l.mouse_filter = Control.MOUSE_FILTER_PASS
 		else:
 			l.text = "%d  %s   %s head, %s%s" % [int(e["seat"]), str(e["name"]), MechCatalog.head_name(str(e["head"])),
 				str(MechCatalog.chassis(str(e["chassis"]))["name"]), "   (you)" if bool(e.get("you", false)) else ""]
@@ -840,6 +1028,7 @@ func _fill_crew() -> void:
 		if SHOW_BOT_SKILL:
 			bot_skill_pick = OptionButton.new()
 			bot_skill_pick.name = "BotSkill"
+			bot_skill_pick.custom_minimum_size = Vector2(150, ROW_H)   # its longest skill reads whole (the auto fit came short)
 			for k: String in NetSession.BOT_SKILLS:
 				bot_skill_pick.add_item(k.capitalize())
 			bot_skill_pick.select(maxi(NetSession.BOT_SKILLS.find(Session.bot_skill), 0))
@@ -906,7 +1095,7 @@ func _title(t: String, size_: int) -> void:
 
 
 func _text(t: String, size_: int, col: Color = Color(0.9, 0.9, 0.88)) -> Label:
-	return _text_into(panel_box, t, size_, col)
+	return _text_into(_box(), t, size_, col)
 
 
 func _text_into(box: Container, t: String, size_: int, col: Color) -> Label:
@@ -927,7 +1116,7 @@ func _section(t: String) -> void:
 func _gap(h: int) -> void:
 	var c := Control.new()
 	c.custom_minimum_size = Vector2(0, h)
-	panel_box.add_child(c)
+	_box().add_child(c)
 
 
 func _button(t: String, cb: Callable, box: Container = null) -> Button:
@@ -940,22 +1129,40 @@ func _button(t: String, cb: Callable, box: Container = null) -> Button:
 	b.pressed.connect(func() -> void:
 		_play_ui("ui.back" if is_back else "ui.click")
 		cb.call())
-	(box if box != null else panel_box).add_child(b)
+	(box if box != null else _box()).add_child(b)
 	return b
 
 
 func _row(label: String, w: Control) -> void:
+	if panel_width() < NARROW:   # a narrow panel (1024x768): the label goes above, the control keeps the width
+		_stacked(label, w)
+		return
 	var h := HBoxContainer.new()
 	var l := Label.new()
 	l.text = label
-	l.custom_minimum_size = Vector2(ROW_LABEL_W, ROW_H)
+	l.custom_minimum_size = Vector2(ROW_LABEL_W if _into == null else COL_LABEL_W, ROW_H)
 	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART   # a long label wraps in its column instead of running under the picker
 	l.add_theme_color_override("font_color", Color(0.8, 0.82, 0.85))
 	h.add_theme_constant_override("separation", 10)
 	h.add_child(l)
 	w.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	h.add_child(w)
-	panel_box.add_child(h)
+	_box().add_child(h)
+
+
+## A label over a full-width control (the loadout rows: a weapon's label with its numbers needs the whole width).
+func _stacked(label: String, w: Control) -> void:
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 4)
+	var l := Label.new()
+	l.text = label
+	l.add_theme_font_size_override("font_size", 16)
+	l.add_theme_color_override("font_color", Color(0.8, 0.82, 0.85))
+	v.add_child(l)
+	w.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	v.add_child(w)
+	_box().add_child(v)
 
 
 func _option(labels: Array, selected: int, cb: Callable) -> OptionButton:

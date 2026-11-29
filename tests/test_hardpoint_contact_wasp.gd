@@ -120,14 +120,19 @@ func setup() -> void:
 			var worst := ""
 			var low := INF
 			for yaw: float in yaws:
-				for pitch: float in [-r.z, 0.0, r.w]:
+				var pitches: Array = [-r.z, 0.0, r.w]
+				if hp.has("pitch_down_landed_max"):
+					pitches.append(-minf(r.z, float(hp["pitch_down_landed_max"])))
+					pitches.append(minf(r.w, float(hp.get("pitch_up_landed_max", r.w))))
+				for pitch: float in pitches:
 					var pt := HC.tris(HCB._item(items, w), Transform3D(WeaponPose.rotation(yaw, pitch), at))
 					var g := HC.surface_gap(pt, obstacles, 0.3)
 					if g < pivot:
 						pivot = g
 						worst = "yaw %+.0f pitch %+.0f" % [yaw, pitch]
-					for v in pt:
-						low = minf(low, v.y - ground)
+					if pitch >= -float(hp.get("pitch_down_landed_max", INF)) - 0.01 and pitch <= float(hp.get("pitch_up_landed_max", INF)) + 0.01:   # landed: the landed pitch cap (WeaponMount.landed)
+						for v in pt:
+							low = minf(low, v.y - ground)
 			if not check(pivot >= PIVOT_CLEAR, "%s/%s: clears the hull, pads, fans, legs, other guns and heads across its aim range (closest %.3f at %s)" % [id, w, pivot, worst]):
 				var wp := worst.split(" ")
 				var pw := HC.tris(HCB._item(items, w), Transform3D(WeaponPose.rotation(float(wp[1]), float(wp[3])), at))

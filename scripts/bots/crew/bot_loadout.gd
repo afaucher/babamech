@@ -16,16 +16,22 @@ extends RefCounted
 
 const ARCHETYPES := {
 	"gunner": {"side": ["autocannon", "laser", "flak"], "shoulder": ["missiles", "autocannon", "rockets"],
-		"back": ["radiator", "mortar"]},
+		"back": ["radiator", "mortar"],
+		"stub": ["autocannon", "laser", "flak"], "chin": ["gatling", "swivel", "laser"]},
 	"brawler": {"side": ["gatling", "flamer", "swivel"], "shoulder": ["rockets", "flamer", "flak"],
-		"back": ["repair_drone", "ammo_bin"]},
+		"back": ["repair_drone", "ammo_bin"],
+		"stub": ["gatling", "swivel", "flamer"], "chin": ["gatling", "flamer", "swivel"]},
 	"artillery": {"side": ["laser", "autocannon"], "shoulder": ["railgun", "missiles", "rockets"],
-		"back": ["mortar", "radiator"]},
+		"back": ["mortar", "radiator"],
+		"stub": ["laser", "autocannon", "swivel"], "chin": ["laser", "swivel", "gatling"]},
 	"support": {"side": ["autocannon", "swivel", "laser"], "shoulder": ["rockets", "missiles"],
-		"back": ["repair_drone", "mortar"]},
+		"back": ["repair_drone", "mortar"],
+		"stub": ["laser", "swivel", "autocannon"], "chin": ["swivel", "gatling", "laser"]},
 	# Close-range kits, played only by brawler-skill bots (CLOSE_ORDER).
-	"skirmisher": {"side": ["swivel", "gatling"], "shoulder": ["rockets", "flak"], "back": ["ammo_bin", "repair_drone"]},
-	"torch": {"side": ["flamer", "gatling"], "shoulder": ["flamer", "rockets"], "back": ["radiator", "ammo_bin"]},
+	"skirmisher": {"side": ["swivel", "gatling"], "shoulder": ["rockets", "flak"], "back": ["ammo_bin", "repair_drone"],
+		"stub": ["swivel", "gatling", "flak"], "chin": ["gatling", "swivel"]},
+	"torch": {"side": ["flamer", "gatling"], "shoulder": ["flamer", "rockets"], "back": ["radiator", "ammo_bin"],
+		"stub": ["flamer", "gatling", "swivel"], "chin": ["flamer", "gatling"]},
 }
 const ARCHETYPE_ORDER := ["gunner", "brawler", "artillery", "support"]
 ## A brawler-skill bot picks among these instead (gatling, flamer, the twin-slug swivel, rockets, flak): still a first
@@ -36,37 +42,60 @@ const SWAP_CHANCE := 0.3   ## chance a hardpoint skips its first fitting prefere
 
 ## `skill` (the bot's BotProfile id): "brawler" picks a close-range kit (CLOSE_ORDER); any other the full variety.
 static func pick(mission_seed: int, slot: int, skill: String = "") -> Dictionary:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(["bot_loadout", mission_seed, slot])
+	var chassis := str(MechCatalog.BOT_CHASSIS_ORDER[rng.randi_range(0, MechCatalog.BOT_CHASSIS_ORDER.size() - 1)])
+	return _pick_with_rng(chassis, mission_seed, slot, skill, rng)
+
+
+## Pick a valid deterministic loadout for a specific chassis (including draft chassis such as "wasp" in tests).
+## Enforces every hardpoint's mount and max_item_weight (Wasp: no item > 7 t, chin <= 6 t) and the chassis weight budget.
+static func pick_for_chassis(chassis: String, mission_seed: int, slot: int, skill: String = "") -> Dictionary:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(["bot_loadout", mission_seed, slot])
+	var _skip := rng.randi_range(0, maxi(MechCatalog.BOT_CHASSIS_ORDER.size() - 1, 0))
+	return _pick_with_rng(chassis, mission_seed, slot, skill, rng)
+
+
+static func _pick_with_rng(chassis: String, mission_seed: int, slot: int, skill: String, rng: RandomNumberGenerator) -> Dictionary:
 	var order: Array = CLOSE_ORDER if skill == "brawler" else ARCHETYPE_ORDER
 	var crew_rng := RandomNumberGenerator.new()   # the mission's first archetype: the same for every slot
 	crew_rng.seed = hash(["bot_loadout", mission_seed])
 	var first := crew_rng.randi_range(0, order.size() - 1)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = hash(["bot_loadout", mission_seed, slot])
 	var arch := str(order[(first + maxi(slot, 1) - 1) % order.size()])
-	var chassis := str(MechCatalog.BOT_CHASSIS_ORDER[rng.randi_range(0, MechCatalog.BOT_CHASSIS_ORDER.size() - 1)])   # bots: Strider only for now
-	var c := MechCatalog.chassis(chassis)
+	var is_draft := not MechCatalog.CHASSIS.has(chassis) and MechCatalog.DRAFT_CHASSIS.has(chassis)
+	var c := MechCatalog.entry(chassis) if is_draft else MechCatalog.chassis(chassis)
 	var prefs: Dictionary = ARCHETYPES[arch]
 	var budget := float(c["max_weight"])
+	var max_item := float(c.get("max_item_weight", INF))
 	var weight := 0.0
 	var out := {}
 	for hp: Dictionary in c["hardpoints"]:
 		var id := str(hp["id"])
 		var cands: Array[String] = []
-		for m: Variant in MechCatalog.hardpoint_mounts(hp):
-			for w: Variant in prefs.get(str(m), []) as Array:
+		var mount_kind := str(hp.get("mount", ""))
+		if prefs.has(mount_kind):
+			for w: Variant in prefs[mount_kind] as Array:
 				if not cands.has(str(w)):
 					cands.append(str(w))
+		if cands.is_empty():
+			for m: Variant in MechCatalog.hardpoint_mounts(hp):
+				for w: Variant in prefs.get(str(m), []) as Array:
+					if not cands.has(str(w)):
+						cands.append(str(w))
 		var ok: Array[String] = []
 		for w in cands:
-			if _usable(hp, w, out) and weight + float(MechCatalog.weapon(w).get("weight", 0.0)) <= budget:
+			var ww := float(MechCatalog.weapon(w).get("weight", 0.0))
+			if ww <= max_item and _usable(hp, w, out) and weight + ww <= budget:
 				ok.append(w)
 		var chosen := ""
 		if not ok.is_empty():
 			chosen = ok[1] if ok.size() > 1 and rng.randf() < SWAP_CHANCE else ok[0]
 		out[id] = chosen
 		weight += float(MechCatalog.weapon(chosen).get("weight", 0.0)) if chosen != "" else 0.0
-	var play := WeaponRegistry.playable_loadout(chassis, out)
-	return {"chassis": chassis, "loadout": play["loadout"], "archetype": arch}
+	var final_loadout: Dictionary = MechCatalog.sanitize_loadout(chassis, out, true) if is_draft \
+		else WeaponRegistry.playable_loadout(chassis, out)["loadout"]
+	return {"chassis": chassis, "loadout": final_loadout, "archetype": arch}
 
 
 static func _usable(hp: Dictionary, w: String, so_far: Dictionary) -> bool:

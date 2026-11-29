@@ -105,7 +105,7 @@ Objective groups ignore state and intensity:
 |---|---|---|---|
 | Flag | force `build`; its group ordered at once (door 80 to 200 m from the flag) | a second group at 50 % progress if the reserve has one; no `rest` while raising | `fade` |
 | Defend | force `build`; first group at once | a group every 45 / 38 / 30 / 30 s for 1 / 2 / 3 / 4 pilots (the asset is the clock; 1.5a); `rest` capped at 15 s | full `rest` |
-| Sweep | nothing | the cap keeps it moving; the sweep is done when garrison and reserve are gone and nothing is alive (patrol allowance does not hold a sweep open) | `rest` |
+| Sweep | nothing | the cap keeps it moving; the sweep is done when garrison and reserve are gone and nothing is alive (patrol allowance does not hold a sweep open), or 20 s after only 1-2 scout drones are left (1.5a stragglers) | `rest` |
 | Extraction hold (30 s, R2.10) | force `build`; two sources at once | a beat of up to 2 groups (two sources) every 12 / 10 / 9 / 8 s for 1 / 2 / 3 / 4 pilots, quick-response sources only; no `rest`, no `fade` | the exit door opens; the beats go on through the walk-out until the win |
 
 ### 1.5a Defend balance (2026-11-24)
@@ -121,6 +121,15 @@ active, mostly with the bot still above 85 % structure; seed 22 won with the rel
 - Stragglers: a defend group with at most 2 units (`DEFEND_STRAGGLERS`) or a quarter of it alive, 40 s
   (`DEFEND_STRAGGLE`) after its door, no longer holds the defend open (seed 22: a drone circling and one trooper in cover
   kept a won defend running for 4 minutes); they keep fighting.
+- Sweep drone stragglers (2026-11-28, `docs/design/balance-r218-bulwark.md` proposal 3, approved): in a sweep, once no
+  wave is owed to the deck and every hostile left on it is a scout drone (`enemy_type` "drone", the patrol drone; not
+  the drop drone "dropship") and there are at most 2 of them (`MissionRules.SWEEP_DRONE_STRAGGLERS`), a timer starts on
+  the mission clock (facts.t); after 20 s (`SWEEP_DRONE_GRACE`) the sweep counts done. A non-drone hostile on the deck,
+  a third drone or a wave owed before then resets it. The drones are not despawned: they keep fighting, they just stop
+  holding the objective (bot runs: a drone keeping 72-105 m off held a sweep open 109-187 s). Host only:
+  `MissionRules._drone_stragglers` (timer `_straggle_t`, PRIVATE), fed by MissionFlow's `drones` fact (scout drones
+  alive per spawn deck); clients see the sweep's "done" through the replicated objective state. Without facts.t (or the
+  `drones` fact) the old rule holds. Test: `tests/test_sweep_stragglers.gd`.
 - Relay durability by crew: `MissionFlow.ASSET_HP_SCALE` [1.75, 1.35, 1.0, 1.0] x `ASSET_MAX_HP` 600 (hits are taken
   against the scaled HP; AssetTarget itself is unchanged, it mirrors the fraction).
 - Only the defend's own groups may target the relay: `EnemyBase._can_target_asset` (unchanged, checked): a unit with

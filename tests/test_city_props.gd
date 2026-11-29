@@ -500,7 +500,8 @@ func _pusher() -> void:
 
 ## Re-captured 2026-11-23 (city variety: alley bins, road-form furniture; alleys + road forms on by default). Was
 ## 7e78d4e1e3db1a61 (still the layout with alleys 0, road_variety 0).
-const GOLDEN_LAYOUT := "f321076ebd6e98f1"     ## CityPropLayout.checksum of the seed 1 plan (golden: changes it everywhere)
+## Re-captured 2026-11-28 (building gaps R2.30c: buildings grown, so the roof units on them move). Was f321076ebd6e98f1.
+const GOLDEN_LAYOUT := "59ad21c4d7ce5532"     ## CityPropLayout.checksum of the seed 1 plan (golden: changes it everywhere)
 
 
 func _roof() -> void:

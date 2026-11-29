@@ -51,6 +51,12 @@ func setup() -> void:
 	for w: String in MechCatalog.items_for(_hp("bulwark", "side_r")):
 		if w != bdflt["side_r"]:
 			rows.append(["bulwark", _with(bdflt, {"side_r": w}), ""])
+	# The Wasp (a draft, on its own framing): its default loadout and every item on the right stub.
+	var wdflt := MechCatalog.sanitize_loadout("wasp", {}, true)
+	rows.append(["wasp", wdflt, ""])
+	for w: String in MechCatalog.items_for((MechCatalog.entry("wasp")["hardpoints"] as Array)[1]):
+		if w != wdflt["side_r"]:
+			rows.append(["wasp", _with(wdflt, {"side_r": w}), ""])
 	var parallax_lo: Dictionary = _with(dflt, {"shoulder_r": "missiles"})
 	for row: Array in rows:
 		_row(str(row[0]), row[1], str(row[2]))
@@ -75,6 +81,7 @@ static func _with(base: Dictionary, over: Dictionary) -> Dictionary:
 
 func _model(chassis: String, lo: Dictionary) -> MechModel:
 	var m := MechModel.new()
+	m.show_drafts = MechCatalog.DRAFT_CHASSIS.has(chassis)   # the Wasp
 	m.configure("chicken", chassis, lo)
 	m.scale = Vector3.ONE * _scale
 	add_child(m)

@@ -479,10 +479,9 @@ func spawn_in_bay() -> bool:
 
 
 ## The entry bay's n (1..4) crew slots, in seat order, facing out through the door into the map: MissionWorld.bay_slots
-## (ENTRY_ID, n, true) (MissionWorld.slot_layout: two columns BAY_COLUMNS 7.4 m apart as near the door's centre line as
-## the bay allows, rows BAY_ROWS 11.6 / 20.4 m behind the door plane, staggered back when the bay sits off the door, each
-## fitting a Bulwark capsule and aimed so its straight walk passes the opening), 0.3 m above the floor. [] without an
-## entry bay.
+## (ENTRY_ID, n, true) (MissionWorld.slot_layout, R2.31: a lone mech on the door's centre line in the front row; 2..4
+## along the bay's back and free-side walls (ENTRY_SLOTS), so each can steer out past idle Bulwarks in every other
+## slot), 0.3 m above the floor. [] without an entry bay.
 func entry_bay_slots(n: int) -> Array[Transform3D]:
 	if not spawn_in_bay():
 		var none: Array[Transform3D] = []

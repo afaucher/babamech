@@ -102,7 +102,8 @@ static func walk_graph(plan: CityPlan, with_alleys: bool = false) -> Dictionary:
 ## tall) cross it from one end crossing to the other, decided from plan data: the corridor along the segment's centre line
 ## (MECH_R either side) is inside the strip with WALK_MARGIN to spare, and no building tier or solid lower than MECH_TOP
 ## and higher than a step (STEP_H), no pillar core, park column, floor cut or ramp reaches into it. The court itself is
-## sidewalk-high (CURB_H), a step from the road at both ends; its trees and benches are knockable props, no obstacle.
+## sidewalk-high (CURB_H), a step from the road at both ends; its trees and benches are knockable props, no obstacle. A
+## footpath (CityPlan.footpaths: a building gap closed under GAP_LO) in it closes it too.
 static func court_open(plan: CityPlan, axis: String, line: int, index: int) -> bool:
 	var r := plan.seg_inner(axis, line, index)
 	var across := 0 if axis == "s" else 1
@@ -132,6 +133,9 @@ static func court_open(plan: CityPlan, axis: String, line: int, index: int) -> b
 	for col: Dictionary in plan.columns:
 		var rr := float(col["ring_r"])
 		if Rect2(float(col["x"]) - rr, float(col["s"]) - rr, rr * 2.0, rr * 2.0).intersects(corridor):
+			return false
+	for f: Dictionary in plan.footpaths:     # a closed building gap (under CityPlan.GAP_LO): pedestrians only
+		if (f["rect"] as Rect2).intersects(corridor):
 			return false
 	if plan.site != null:
 		for o in plan.floor_cuts():

@@ -13,7 +13,7 @@ const QUIET_SECTION := true   # TEST-ONLY QuietSectionFixture (docs/testing.md "
 
 const PEERS := 2
 const NET_TIMEOUT := 150   # test_runner reads this literal
-const SEED := 19
+const SEED := 40
 const REVIVE_WAIT := 9.0          ## s: rise + REVIVE_TIME (4.5) with room for snapshots
 
 var td: MissionScene

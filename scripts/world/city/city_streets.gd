@@ -925,9 +925,22 @@ const CAP_H := 1.0
 const HAUNCH := 0.8
 const PLINTH_W := 3.2
 const PLINTH_H := 0.5
-const END_W := 0.8           ## the block that ends a parapet where the ramp meets the road
+## The end pylon that ends a parapet where the ramp meets the road (R2.30a: drawn as tall as it collides). A box corner a
+## mech capsule walks round must be low enough to step onto or taller than the capsule's straight side (the Strider's
+## reaches 5.8 m): the old 1.3 m block's corner, inside the band, pinned a capsule (tests/test_ramp_stuck.gd), so it
+## collided 6.5 m tall, invisible above what was drawn. Now the pylon is drawn as one box END_H over the ribbon (from 0.3 m
+## below it) with a curb-coloured top, standing 0.3 m over the raised mouth parapet that meets it (MOUTH_TOP), and
+## CityDistrict collides with exactly that box (rounded edges and a sloped cap were tried: both pinned a Strider).
+const END_W := 0.8
 const END_L := 1.2
-const END_H := 1.3
+const END_H := 6.8
+## A ramp sinking into a floor hole (a top part): over each parapet from the mouth until the ribbon is MOUTH_DROP below
+## the deck, a raised parapet MOUTH_TOP over the deck (0.3 m under the end pylon's top), then a square step down to the
+## ordinary parapet. The 2.5 m parapet guard's top edge would otherwise pass 2.2 m over the deck beside the hole, level
+## with a Strider's lower hemisphere seam, and pin a Strider walking along it (collision survey; section seed 9, deck 0,
+## x -72 s 178); the raised stretch also stops a mech jumping over the parapet there (tests/test_ramp_mouth_guard.gd).
+const MOUTH_TOP := 6.5
+const MOUTH_DROP := 0.8
 
 
 ## The s range of ramp part `r` as [low, high]. `drawn`: the top part's visible end is where it passes the ceiling of the
@@ -1063,13 +1076,44 @@ static func _ramp(geo: CityGeo, plan: CityPlan, r: Dictionary) -> void:
 		_slope_wall(geo, r, out_x, raised.x, raised.y, deep, PARAPET_H, sgn, concrete)
 		if low.y > low.x:
 			_slope_wall(geo, r, out_x, low.x, low.y, -RAMP_THICK, PARAPET_H, sgn, concrete, true)
-	# The parapets' ends where the ramp meets a road (its top on the upper deck, its foot on the lower): a short block
-	# a little wider and taller than the parapet, standing on the ribbon.
+	# The parapets' ends where the ramp meets a road (its top on the upper deck, its foot on the lower): an end pylon a
+	# little wider than the parapet, standing on the ribbon, END_H tall with a curb-coloured top (R2.30a: what collides).
 	var end_s := float(r["s_top"]) if r["role"] == "top" else float(r["s_foot"])
 	var away := 1.0 if end_s > (span.x + span.y) * 0.5 else -1.0
+	var curb := CityPalette.c("curb")
 	geo.tag("ramp.end_block")
 	for eb in end_blocks(r, span):
-		geo.box(geo.frame(eb.x, eb.y, eb.z), Vector3(0, -(END_H + 0.3) * 0.5 + END_H, 0), Vector3(END_W, END_H + 0.3, END_L), concrete, CityGeo.NO_BOTTOM, CityPalette.c("curb"))
+		geo.box(geo.frame(eb.x, eb.y, eb.z), end_shaft_center(), end_shaft_size(), concrete, CityGeo.NO_BOTTOM, curb)
+	# A sinking ramp's raised parapets over its first metres (MOUTH_TOP over the deck, from the pylon's inner end to
+	# MOUTH_DROP down), standing on the ordinary parapet's cap: their faces continue its faces, its cap is inside them.
+	var mg := mouth_guard(r)
+	if not is_nan(mg.x):
+		geo.tag("ramp.mouth_guard")
+		var sp := end_s - away * END_L
+		var sa := minf(sp, mg.y)
+		var sb := maxf(sp, mg.y)
+		for side in 2:
+			var out_x := x0 if side == 0 else x1
+			var in_x := x0 + PARAPET_W if side == 0 else x1 - PARAPET_W
+			var sgn := -1.0 if side == 0 else 1.0
+			var xa := minf(out_x, in_x)
+			var xb := maxf(out_x, in_x)
+			_raised_wall(geo, r, out_x, sa, sb, sgn, concrete)
+			_raised_wall(geo, r, in_x, sa, sb, -sgn, concrete)
+			var br := CityGeo.breaks(sa, sb)
+			for i in br.size() - 1:      # the top (the hole's ground rule would leave it out: drawn directly)
+				geo.quad(geo.g_point(xa, br[i], MOUTH_TOP), geo.g_point(xa, br[i + 1], MOUTH_TOP),
+						geo.g_point(xb, br[i + 1], MOUTH_TOP), geo.g_point(xb, br[i], MOUTH_TOP), curb)
+			# The step down to the ordinary parapet, square to the deck, facing down the ramp.
+			var hs := CityPlan.ramp_height(r, mg.y) + PARAPET_H
+			var e0 := geo.g_point(xa, mg.y, hs)
+			var e1 := geo.g_point(xb, mg.y, hs)
+			var e2 := geo.g_point(xb, mg.y, MOUTH_TOP)
+			var e3 := geo.g_point(xa, mg.y, MOUTH_TOP)
+			if -away > 0.0:
+				geo.quad(e0, e1, e2, e3, concrete)
+			else:
+				geo.quad(e1, e0, e3, e2, concrete)
 	if low.y > low.x:
 		# The embankment's high end closes the space under the ribbon (and the edge beams' ends); piers carry the rest.
 		geo.tag("ramp.embankment_end")
@@ -1077,6 +1121,40 @@ static func _ramp(geo: CityGeo, plan: CityPlan, r: Dictionary) -> void:
 		geo.tag("ramp.pier")
 		for s in pier_s(r, plan):
 			_pier(geo, r, mid, x1 - x0, s)
+
+
+## A raised parapet's side face at constant x from s0 to s1: from the ordinary parapet's cap (PARAPET_H over the ribbon)
+## up to MOUTH_TOP over the deck, facing +x (sgn > 0) or -x.
+static func _raised_wall(geo: CityGeo, r: Dictionary, x: float, s0: float, s1: float, sgn: float, col: Color) -> void:
+	var br := CityGeo.breaks(s0, s1)
+	for i in br.size() - 1:
+		var a := geo.g_point(x, br[i], CityPlan.ramp_height(r, br[i]) + PARAPET_H)
+		var c := geo.g_point(x, br[i + 1], CityPlan.ramp_height(r, br[i + 1]) + PARAPET_H)
+		var d := geo.g_point(x, br[i + 1], MOUTH_TOP)
+		var e := geo.g_point(x, br[i], MOUTH_TOP)
+		if sgn > 0.0:
+			geo.quad(c, a, e, d, col)
+		else:
+			geo.quad(a, c, d, e, col)
+
+
+## The s range of a top part's raised parapets as Vector2(mouth s_top, the s where the ribbon is MOUTH_DROP below the
+## deck); Vector2(NAN, NAN) for a bottom part. The drawing starts at the end pylons' inner end (the pylon covers the
+## rest); the collision runs from the mouth.
+static func mouth_guard(r: Dictionary) -> Vector2:
+	if r["role"] != "top":
+		return Vector2(NAN, NAN)
+	return Vector2(float(r["s_top"]), CityPlan.ramp_s(r, -MOUTH_DROP))
+
+
+## An end pylon, in the pylon's frame (end_blocks: x, s, h of its foot on the ribbon): a box from 0.3 m below the
+## ribbon to END_H (drawn and collided alike).
+static func end_shaft_center() -> Vector3:
+	return Vector3(0, (END_H - 0.3) * 0.5, 0)
+
+
+static func end_shaft_size() -> Vector3:
+	return Vector3(END_W, END_H + 0.3, END_L)
 
 
 ## Where the two parapet end blocks of ramp part `r` stand, as arc points (x, s, h): on the higher end of the ribbon

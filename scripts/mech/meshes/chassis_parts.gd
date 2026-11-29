@@ -33,10 +33,10 @@ extends RefCounted
 ##                space), segment lengths, the toes and spur on the foot
 ## Cosmetic data only (no gameplay state).
 
-const ORDER := ["strider", "bulwark"]
+const ORDER := ["strider", "bulwark", "wasp"]
 ## Chassis whose art is built but which are not playable yet (MechCatalog.DRAFT_CHASSIS): the lab, the part gallery and the
-## review shots show them (MechModel.show_drafts); nothing in the game can pick one.
-const DRAFTS := ["wasp"]
+## review shots show them (MechModel.show_drafts); nothing in the game can pick one. Empty since the Wasp became playable.
+const DRAFTS: Array = []
 
 static var _cache: Dictionary = {}
 

@@ -28,6 +28,10 @@ static func component_of(path: String) -> String:
 		return "head"
 	if path.begins_with("Body/Chassis/HP_"):
 		return path.trim_prefix("Body/Chassis/HP_").get_slice("/", 0)
+	if path.begins_with("Body/Chassis/fan_l"):   # the Wasp's lift fans: the leg slots (PlayerTarget)
+		return "leg_l"
+	if path.begins_with("Body/Chassis/fan_r"):
+		return "leg_r"
 	if path.begins_with("Body/"):
 		return "torso"
 	var seg := path.get_slice("/", 0)
@@ -241,6 +245,6 @@ func coverage(space: PhysicsDirectSpaceState3D, spheres: Array, n: int, seed_v: 
 
 ## A floor plus a standing MechSpawn mech of `chassis` (default loadout), settled.
 static func spawn(parent: Node, chassis: String, head: String = "chicken", loadout: Dictionary = {}) -> MechController:
-	var mech := MechSpawn.make(head, chassis, loadout, 1)
+	var mech := MechSpawn.make(head, chassis, loadout, 1, "", MechCatalog.DRAFT_CHASSIS.has(chassis))   # the Wasp: a draft
 	parent.add_child(mech)
 	return mech

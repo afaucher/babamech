@@ -81,11 +81,17 @@ static var _fit_cache: Dictionary = {}
 ## Strider's crosshair sits at its right edge too): every loadout clears at rest with no shift, at most 3.1 m looking
 ## straight down (test_camera_clearance prints the shifts). Its collision probe starts in the hull (5 m: inside the
 ## 3.6 m capsule, above the belly).
+## The Wasp (2026-11-28, docs/design/wasp-hover.md section 5): a small hull (4 m wide, the pilot's head 6.3 m up) under
+## two fans 8.8 m across: a closer, lower boom than the Strider's, the pivot out past its right fan (4.4 m) so the fan stays
+## off the crosshair, and it may pitch further down (66 deg: pitch_min -1.15 against -1.0) because it fights from above.
+## Its collision probe starts in the hull (2.8 m: inside its 5 m capsule).
 const CHASSIS_FRAMING := {
 	"bulwark": {"height": 11.0, "distance": 18.0, "shoulder": 4.5, "zoom_distance": 14.0, "zoom_shoulder": 4.9,
 		"anchor_height": 5.0},
+	"wasp": {"height": 7.5, "distance": 13.0, "shoulder": 4.6, "zoom_distance": 10.0, "zoom_shoulder": 4.9,
+		"anchor_height": 2.8, "pitch_min": -1.15},
 }
-const FRAMING_KEYS := ["height", "distance", "shoulder", "zoom_distance", "zoom_shoulder", "anchor_height"]
+const FRAMING_KEYS := ["height", "distance", "shoulder", "zoom_distance", "zoom_shoulder", "anchor_height", "pitch_min"]
 var framed_chassis := ""             ## the chassis whose framing is applied ("" = none yet)
 var _base_framing: Dictionary = {}   ## the FRAMING_KEYS values before any chassis framing (restored for the Strider)
 
@@ -108,6 +114,8 @@ func apply_framing(chassis_id: String) -> void:
 	for k: String in FRAMING_KEYS:
 		set(k, over.get(k, _base_framing[k]))
 	framed_chassis = chassis_id
+	if not first_person:
+		pitch = clampf(pitch, pitch_min, pitch_max)   # back from the Wasp's deeper look-down
 
 
 func _ready() -> void:

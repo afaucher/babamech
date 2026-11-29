@@ -16,6 +16,7 @@ const HEADS := {
 }
 const HEAD_ORDER := ["chicken", "pickle", "corn", "dog", "duck"]
 
+const WASP_MAX_ITEM_WEIGHT := 7.0
 const CHASSIS := {
 	"strider": {
 		"name": "Strider",
@@ -86,24 +87,10 @@ const CHASSIS := {
 			"walk_heat": 3.0, "run_heat": 10.0, "reboot_heat": 45.0, "reboot_time": 1.6, "safe_land_speed": 10.0,
 			"hard_land_speed": 18.0, "auto_land_speed": 16.0, "capsule_radius": 3.6, "capsule_height": 8.0},
 	},
-}
-## The hangar's chassis, in display order (each pilot picks their own).
-const CHASSIS_ORDER := ["strider", "bulwark"]
-## The chassis a bot may fly (BotLoadout): the Strider only until the bot phase teaches bots the Bulwark (its 7.2 m capsule,
-## its weak, hot thrust).
-const BOT_CHASSIS_ORDER := ["strider"]
-## Chassis whose ART is built but which nothing can play yet (no controller, no weapons code, no bots): kept OUT of
-## CHASSIS on purpose, so every `CHASSIS.has` gate (settings, MechController, the hello's loadout, the hangar's fleet
-## envelope) still treats the id as unknown and falls back to the Strider. MechModel shows one only when asked to
-## (MechModel.show_drafts: the lab, the part gallery, the review shots). entry() / sanitize_loadout() / fits() read it.
-## Moving one into CHASSIS (and CHASSIS_ORDER) is the gameplay phase's step.
-##   wasp: the light hover chassis (docs/design/chassis-rules.md, art phase 1, 2026-11-25). "No heavy weapons": no single
-##   item over max_item_weight 7 (fits() checks it per hardpoint: the chin turret takes 6 at most, light guns only). The
-##   numbers marked TBD are placeholders. Its "movement" block drives MechController's hover branch (build step 1,
-##   docs/design/wasp-hover.md; MechController.apply_chassis(id, true) / MechSpawn.make(..., drafts = true): the hover lab
-##   and its tests only; every game path still gets the Strider for it).
-const WASP_MAX_ITEM_WEIGHT := 7.0
-const DRAFT_CHASSIS := {
+	##   wasp: the light hover chassis (docs/design/chassis-rules.md, docs/design/wasp-hover.md). Playable since build step
+	##   4+6 (2026-11-28; was a DRAFT_CHASSIS). "No heavy weapons": no single item over max_item_weight 7 (fits() checks it
+	##   per hardpoint: the chin turret takes 6 at most, light guns only). The numbers marked TBD are placeholders. Its
+	##   "movement" block drives MechController's hover branch.
 	"wasp": {
 		"name": "Wasp",
 		"blurb": "Light hover gunship: two big tilting lift fans, three light guns, mini legs to land on. No heavy weapons.",
@@ -111,24 +98,32 @@ const DRAFT_CHASSIS := {
 		"base_weight": 24.0,   ## TBD
 		"max_weight": 18.0,    ## TBD
 		"max_item_weight": WASP_MAX_ITEM_WEIGHT,
+		## Its two lift fans are the damage components in the leg slots (leg_l / leg_r: the codec's ids, PlayerTarget's
+		## CORE_COMPONENTS, so a dead fan downs it like a leg); their names (component_label).
+		"component_labels": {"leg_l": "Left fan", "leg_r": "Right fan"},
 		"heat_cap": 90.0,      ## TBD
 		"cooling": 9.0,        ## TBD
 		"hardpoints": [
+			## Ids are the wire's hardpoint slots (NetMechCodec.MOUNTS, docs/design/wasp-hover.md section 3: no packet growth):
+			## side_l / side_r the stubs, belly the chin turret; the labels are the Wasp's. Keys 1-3 in this order.
 			## Stub wing roots on the flanks under the fans (WaspMeshes' stub mount: the Strider side mount's block on a longer
 			## root): compact side weapons, the catalog's arcs except the swivel's wide boom, cut where it meets the hull
 			## (inward) and the fan ring above it (outward, up): yaw_in_max / yaw_out_max / pitch_up_max bite only on its wide arc
 			## (tests/test_hardpoint_contact_wasp sweeps every item against the fans across their tilt).
-			{"id": "stub_l", "label": "Left stub", "mount": "stub", "mounts": ["side"], "max_item_weight": WASP_MAX_ITEM_WEIGHT,
+			{"id": "side_l", "label": "Left stub", "mount": "stub", "mounts": ["side"], "max_item_weight": WASP_MAX_ITEM_WEIGHT,
 				"yaw_in_max": 45.0, "yaw_out_max": 60.0, "pitch_up_max": 45.0},
-			{"id": "stub_r", "label": "Right stub", "mount": "stub", "mounts": ["side"], "max_item_weight": WASP_MAX_ITEM_WEIGHT,
+			{"id": "side_r", "label": "Right stub", "mount": "stub", "mounts": ["side"], "max_item_weight": WASP_MAX_ITEM_WEIGHT,
 				"yaw_in_max": 45.0, "yaw_out_max": 60.0, "pitch_up_max": 45.0},
-			## The chin turret under the nose: light side weapons only (weight 6 at most: no autocannon or flak, whose tall
-			## receivers would meet the bearing ring), its arc cut in data: pitch down 8 (further and a long receiver's tail
-			## lifts into the belly; landed, every gun stays over the ground), up 10 (the receiver's top under the bearing).
-			{"id": "chin", "label": "Chin turret", "mount": "chin", "mounts": ["side"], "max_item_weight": 6.0,
-				"yaw_in_max": 45.0, "yaw_out_max": 45.0, "pitch_down_max": 8.0, "pitch_up_max": 10.0},
+			## The chin turret under the nose, on a short neck (Wasp steps 4+6: it fights from above): light side weapons only
+			## (weight 6 at most: no autocannon or flak, whose tall receivers would meet the bearing ring), its arc cut in data:
+			## yaw +-30, pitch down 45 in flight (the neck drops the receiver clear of the belly), up 10 (the receiver's top
+			## under the bearing); landed (pitch_down_landed_max / pitch_up_landed_max, WeaponMount.landed) 5 down to level, so every gun stays over the
+			## ground (tests/test_hardpoint_contact_wasp).
+			{"id": "belly", "label": "Chin turret", "mount": "chin", "mounts": ["side"], "max_item_weight": 6.0,
+				"yaw_in_max": 30.0, "yaw_out_max": 30.0, "pitch_down_max": 45.0, "pitch_up_max": 10.0, "pitch_down_landed_max": 5.0, "pitch_up_landed_max": 0.0},
 		],
-		"default_loadout": {"stub_l": "laser", "stub_r": "gatling", "chin": "flamer"},   ## TBD with the gameplay phase
+		## Light guns only (build step 3, 2026-11-28): a laser and a swivel boom on the stubs, a gatling on the chin (14 of 18 t).
+		"default_loadout": {"side_l": "laser", "side_r": "swivel", "belly": "gatling"},
 		## Hover flight (docs/design/wasp-hover.md section 1; every number (tune) in the `hover` lab; tests/test_hover_movement):
 		## cruise 16 / boost 24 m/s forward and sideways alike (strafe_scale 1), accel 22, a half turn in 1.2 s (turn_rate
 		## pi / 1.2), climb / descend 9 m/s (climb_rate) eased at climb_accel 18, a light-hovercraft drift with no input
@@ -146,6 +141,14 @@ const DRAFT_CHASSIS := {
 			"hover_ahead": 1.2, "landed_cooling": 1.5},
 	},
 }
+## The hangar's chassis, in display order (each pilot picks their own).
+const CHASSIS_ORDER := ["strider", "bulwark", "wasp"]
+## The chassis a bot may fly (BotLoadout): Strider and Wasp (Bulwark waits until its bot phase).
+const BOT_CHASSIS_ORDER := ["strider", "wasp"]
+## Chassis whose ART is built but which nothing can play yet: kept OUT of CHASSIS, so every `CHASSIS.has` gate treats the
+## id as unknown and falls back to the Strider. MechModel shows one only when asked to (MechModel.show_drafts). Empty since
+## the Wasp became playable (2026-11-28); the mechanism (and the `drafts` parameters) stays for the next draft.
+const DRAFT_CHASSIS := {}
 ## The keys of a chassis' "movement" block (MechController.apply_chassis applies them; heat_cap / cooling come from the
 ## chassis entry itself; gravity is the world's, not the chassis').
 const MOVEMENT_KEYS := ["walk_speed", "run_speed", "strafe_scale", "accel", "turn_rate", "climb_speed", "thrust_accel",
@@ -269,10 +272,33 @@ static func chassis(id: String) -> Dictionary:
 	return CHASSIS.get(id, CHASSIS["strider"])
 
 
-## A playable chassis' entry, or a draft's (DRAFT_CHASSIS); the Strider's for an unknown id. For the art (MechModel) and the
-## loadout helpers; gameplay reads chassis(), which knows only the playable ones.
+## A playable chassis' entry, or a draft's (DRAFT_CHASSIS); the Strider's for an unknown id. For the art (MechModel), the
+## loadout helpers and the gameplay readers that take the chassis id of an already BUILT mech (MechModel.chassis_id /
+## MechController.chassis_id only hold a draft id when the drafts gate let it through: the rack, the hit volumes, the HUD);
+## a chassis id from settings or the wire goes through chassis(), which knows only the playable ones.
 static func entry(id: String) -> Dictionary:
 	return DRAFT_CHASSIS[id] if DRAFT_CHASSIS.has(id) else chassis(id)
+
+
+## The display name of damage component `comp` on a chassis: the entry's `component_labels` (the Wasp's fans), else
+## Torso / Pilot / Left leg / Right leg, else the hardpoint's label, else the id.
+static func component_label(chassis_id: String, comp: String) -> String:
+	var e := entry(chassis_id)
+	var own: Dictionary = e.get("component_labels", {})
+	if own.has(comp):
+		return str(own[comp])
+	var base := {"torso": "Torso", "head": "Pilot", "leg_l": "Left leg", "leg_r": "Right leg"}
+	if base.has(comp):
+		return str(base[comp])
+	for hp: Dictionary in e["hardpoints"]:
+		if str(hp["id"]) == comp:
+			return str(hp.get("label", comp))
+	return comp
+
+
+## True for a hover chassis (entry "move" "hover": the Wasp).
+static func is_hover(id: String) -> bool:
+	return str(entry(id).get("move", "")) == "hover"
 
 
 ## The heaviest single item a chassis takes (INF = no limit: the Strider, the Bulwark).
@@ -325,9 +351,10 @@ static func equipment_for(mount: String) -> Array[String]:
 
 
 ## The slot key (1-based: the weapon rows' numbers, WeaponRack's slots) of hardpoint `hp_id` on a chassis: its place in
-## the chassis' hardpoint list (the Strider's back is 5, the Bulwark's back_l 3 / back_r 4); 0 if it has none.
+## the chassis' hardpoint list (the Strider's back is 5, the Bulwark's back_l 3 / back_r 4, the Wasp's chin 3); 0 if it has
+## none.
 static func slot_key(chassis_id: String, hp_id: String) -> int:
-	var hps: Array = chassis(chassis_id)["hardpoints"]
+	var hps: Array = entry(chassis_id)["hardpoints"]
 	for i in hps.size():
 		if str(hps[i]["id"]) == hp_id:
 			return i + 1

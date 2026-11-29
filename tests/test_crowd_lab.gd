@@ -12,7 +12,11 @@ extends TestCase
 ## Re-captured 2026-11-25 for the FORMAT only: LifeFleet's snapshot went to version 3 (the pods' unloads, empty in this
 ## run: the fleet part ends in one more u16 0, its version byte is 3). With that section stripped and the version put
 ## back to 2 the bytes hash to the old 3798602067 exactly (same crowd, fleet, tally): was 3798602067.
-const BASELINE_HASH := 4092188914
+## Re-captured 2026-11-28 for the building gaps (R2.30c: the district's buildings are grown to close 3 - 5 m gaps, so
+## the doors, walk links and the crowd on them move), and in the same tree for the crowd spacing that layout exposed
+## (LifePlan.WRAP_SURGE: a green group's walkers sharing a lane surge / lag opposite ways; LifeCrowd._off_bodies: a waiting
+## or sitting person never stands on a body): was 4092188914.
+const BASELINE_HASH := 3688601883
 const BASELINE_DEAD := 2
 
 

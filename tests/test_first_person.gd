@@ -5,23 +5,29 @@ const QUIET_SECTION := true   # TEST-ONLY QuietSectionFixture (docs/testing.md "
 ## weapons, and C again restores the chase view behind the mech. Run for the Strider, then the Bulwark (Session.chassis_id),
 ## whose pilot sits in a well behind the glacis: its eyes clear the coaming, the view ahead (level and the default pitch)
 ## is not blocked by its own hull, looking down shows its deck, and nothing of it wraps the eye (near clip). The chase
-## view of the Bulwark uses its own framing (ChaseCamera.CHASSIS_FRAMING).
+## view of the Bulwark uses its own framing (ChaseCamera.CHASSIS_FRAMING). Then the Wasp (a draft: MissionScene.draft_chassis),
+## its pilot over the hatch: the same eye checks, riding the banking hull, and its own (closer, lower) chase framing.
 
 
 func setup() -> void:
 	timeout_sec = 120.0
 	await _run("strider")
 	await _run("bulwark")
+	await _run("wasp")
 	finish()
 
 
 func _run(chassis: String) -> void:
 	var was := Session.chassis_id
-	Session.chassis_id = chassis
+	if MechCatalog.DRAFT_CHASSIS.has(chassis):
+		MissionScene.draft_chassis = chassis   # TEST HOOK: a draft is not selectable through the session
+	else:
+		Session.chassis_id = chassis
 	var td := (load(MissionScene.SCENE) as PackedScene).instantiate() as MissionScene
 	add_child(td)
 	await frames(10)
 	Session.chassis_id = was
+	MissionScene.draft_chassis = ""
 	eq(td.rig.model.chassis_id, chassis, "the test drive flies a " + chassis)
 	if chassis != "strider":
 		eq(td.cam.framed_chassis, chassis, chassis + ": the chase camera uses its framing")

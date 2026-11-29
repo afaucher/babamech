@@ -211,7 +211,7 @@ func rebuild() -> void:
 		if MechCatalog.is_equipment(str(w)):
 			cooling_bonus += float(_stats(str(w)).get("cooling_bonus", 0.0))
 			ammo_bonus += float(_stats(str(w)).get("ammo_bonus", 0.0))
-	for hp: Dictionary in MechCatalog.chassis(_chassis)["hardpoints"]:
+	for hp: Dictionary in MechCatalog.entry(_chassis)["hardpoints"]:   # entry: the model already gated drafts (the Wasp)
 		var id := str(hp["id"])
 		var w := str(_loadout.get(id, ""))
 		hardpoints.append(id)
@@ -227,6 +227,9 @@ func rebuild() -> void:
 			mount = WeaponMount.new()
 			mount.setup(w, id, shooter, peer, _stats(w))
 			mount.set_hardpoint_range(WeaponMount.hardpoint_range(_chassis, id))   # e.g. the Bulwark's yaw_in_max
+			var lp := WeaponMount.landed_pitch(_chassis, id)   # the Wasp's chin turret on its legs
+			mount.pitch_down_landed = lp.x
+			mount.pitch_up_landed = lp.y
 			mount.ammo = bonus_ammo(mount.ammo, int(mount.stats.get("salvo", 1)), ammo_bonus)
 			ammo_max[ammo_max.size() - 1] = mount.ammo
 			if mount.behaviour != null:
@@ -545,6 +548,7 @@ func step(dt: float) -> void:
 		var hp_node := _hp_node(i)
 		if hp_node != null:
 			m.set_body_basis(hp_node.global_basis)     # fire arcs (§4.4) follow the body's facing
+		m.landed = mech != null and mech.hover_mode and mech.grounded()   # a landed hover chassis: its landed pitch cap
 		if str(m.stats.get("kind", "")) == "arc":
 			m.frame = MortarShell.frame_at(world, aim_point)   # the mortar's range gate measures along the deck (§3.7)
 		var recs := m.update(dt, trigger and enabled[i] and intact, heat_bridge, world.now, rest, aim_point)

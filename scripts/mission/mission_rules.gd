@@ -30,7 +30,11 @@ extends RefCounted
 ## Per objective: hidden | known | active | done | failed. Primaries start known, bonuses hidden until a standing mech on
 ## their deck comes within DISCOVER m; an objective whose needs are not all done stays hidden. Active (latched) once a
 ## standing mech is inside its radius (flag, defend), on its deck (sweep) or in the zone (hold). done / failed latch.
-##   sweep   done when enemies[deck] == 0 and waves_left[deck] == 0, only once active
+##   sweep   done when enemies[deck] == 0 and waves_left[deck] == 0, only once active. Drone stragglers (balance-r218
+##           proposal 3): while waves_left[deck] == 0 and every enemy left on the deck is a scout drone
+##           (drones[deck] == enemies[deck]) and there are 1..SWEEP_DRONE_STRAGGLERS of them, a timer runs on facts.t;
+##           after SWEEP_DRONE_GRACE s the sweep is done anyway (the drones stay alive and fight on). Anything else alive
+##           on the deck, a third drone or a wave owed resets it. Without facts.t the timer never runs.
 ##   flag    progress += the t delta between evaluate calls (at most 1 s a call) while a standing mech is inside its
 ##           radius and zone_enemies[id] == 0; done at params.hold
 ##   defend  done when defend_waves[id].released == total and alive == 0; failed (while active) at assets[id] <= 0,
@@ -50,6 +54,7 @@ extends RefCounted
 ## from MissionWorld.bay_contains: past the door plane by the mech's capsule radius). Option "walk_out" false (no exit
 ## door on the deck: MissionFlow sets it, logged), or a plan without a hold (test plans): "won" once every primary is done.
 ## Extra facts (all optional): "waves_left": [per deck] (PacingDirector.waves_left_all()), "zone_enemies": {id: n},
+##   "drones": [scout drones (EnemyBase.enemy_type "drone", not the drop drone) alive on deck k, counted like "enemies"],
 ##   "assets": {id: hp 0..1}, "defend_waves": {id: {released, total, alive}} (PacingDirector.objective_waves()),
 ##   "waves": [[released, total] per deck] (PacingDirector.state().waves: the sweep's "waves 2 / 3").
 ## state() adds "objs": {id: [state, progress (0.1), total]} and "reached" (the deepest deck a standing crew mech has
@@ -75,6 +80,10 @@ const ROUTE_ROUND := 5.0         ## m: a route line's distance is rounded to thi
 ## The freight lifts don't carry mechs yet (their platforms are solid; BotRoutePlanner skips them too), so no route line
 ## names one. Turn on once a lift ride exists: then a lift serving a deck beyond counts, up or down.
 const LIFTS_RIDE := false
+## A sweep is not held open by scout drones keeping their distance (balance-r218-bulwark.md proposal 3, approved): with at
+## most this many left on the deck and nothing else, ...
+const SWEEP_DRONE_STRAGGLERS := 2
+const SWEEP_DRONE_GRACE := 20.0  ## ... the sweep counts done after this many s of facts.t (they keep fighting)
 
 var options: Dictionary = {}
 var deck_count := 0
@@ -89,6 +98,7 @@ var _st: Dictionary = {}         ## objective id -> hidden | known | active | do
 var _prog: Dictionary = {}       ## objective id -> progress
 var _tot: Dictionary = {}        ## objective id -> total
 var _last_t := -1.0              ## host: facts.t of the previous evaluate (-1 none)
+var _straggle_t: Dictionary = {} ## host: sweep id -> facts.t when only drone stragglers were left (SWEEP_DRONE_GRACE)
 var _reached := -1               ## the deepest deck a standing crew mech has been on (latched; -1 none yet)
 var section: SectionPlan = null  ## the section plan (panel(): the connectors a route line names)
 var exit_at := -1.0              ## shared-clock open_at of the exit door, set when every primary is done (-1 not yet)
@@ -108,6 +118,7 @@ func net_fields() -> Dictionary:
 		"exit_site": Net.LOCAL,      # from MissionWorld.exit_door(), the same on every machine (set_exit)
 		"_wipe_t": Net.PRIVATE,      # the host's pending-wipe countdown, never sent (not in state())
 		"_last_t": Net.PRIVATE,      # the host's zone-time clock, never sent
+		"_straggle_t": Net.PRIVATE,  # the host's sweep drone-straggler timers, never sent (the sweep's "done" is)
 	}
 
 
@@ -229,6 +240,7 @@ func _evaluate_plan(facts: Dictionary) -> bool:
 	var assets: Dictionary = facts.get("assets", {}) if facts.get("assets", {}) is Dictionary else {}
 	var dw: Dictionary = facts.get("defend_waves", {}) if facts.get("defend_waves", {}) is Dictionary else {}
 	var wv: Array = facts.get("waves", []) if facts.get("waves", []) is Array else []
+	var dr: Array = facts.get("drones", []) if facts.get("drones", []) is Array else []
 	var dt := 0.0
 	if facts.has("t"):
 		var t := float(facts["t"])
@@ -270,7 +282,10 @@ func _evaluate_plan(facts: Dictionary) -> bool:
 			match str(o["type"]):
 				"sweep":
 					var left_w := maxi(int(wl[k]), 0) if k < wl.size() and wl[k] != null else 0
+					var drones := maxi(int(dr[k]), 0) if k < dr.size() and dr[k] != null else 0
 					if _left[k] == 0 and left_w == 0:
+						st = "done"
+					elif _drone_stragglers(id, facts, _left[k], drones, left_w):
 						st = "done"
 				"flag":
 					if _crew_within(o, crew, float(o["radius"])) and int(zone_en.get(id, 0)) <= 0:
@@ -326,6 +341,18 @@ func _evaluate_plan(facts: Dictionary) -> bool:
 	return state() != before
 
 
+## The sweep's drone-straggler timer (SWEEP_DRONE_GRACE): true once only `alive` <= SWEEP_DRONE_STRAGGLERS scout drones
+## (every enemy left is one) and no wave owed have held for the grace on facts.t. Anything else resets the timer.
+func _drone_stragglers(id: String, facts: Dictionary, alive: int, drones: int, left_w: int) -> bool:
+	if not facts.has("t") or left_w > 0 or alive <= 0 or alive > SWEEP_DRONE_STRAGGLERS or drones < alive:
+		_straggle_t.erase(id)
+		return false
+	var t := float(facts["t"])
+	if not _straggle_t.has(id):
+		_straggle_t[id] = t
+	return t - float(_straggle_t[id]) >= SWEEP_DRONE_GRACE
+
+
 ## The walk-out: every standing crew entry (not downed; a redeploying pilot is downed too) is in the exit bay (`exit`),
 ## and at least one stands.
 func _crew_out(crew: Array) -> bool:
@@ -349,7 +376,7 @@ func _crew_on(k: int, crew: Array) -> bool:
 func _crew_within(o: Dictionary, crew: Array, r: float) -> bool:
 	var at := Vector2(float(o["site"]["x"]), float(o["site"]["s"]))
 	for c: Dictionary in crew:
-		if bool(c.get("downed", false)) or int(c.get("deck", -1)) != int(o["deck"]):
+		if bool(c.get("downed", false)) or bool(c.get("aloft", false)) or int(c.get("deck", -1)) != int(o["deck"]):
 			continue
 		if at.distance_to(Vector2(float(c.get("x", INF)), float(c.get("s", INF)))) <= r:
 			return true
@@ -385,7 +412,7 @@ func _needs_met(o: Dictionary) -> bool:
 func _someone_in(o: Dictionary, crew: Array) -> bool:
 	var zone: Rect2 = o["zone"]
 	for c: Dictionary in crew:
-		if bool(c.get("downed", false)) or int(c.get("deck", -1)) != int(o["deck"]):
+		if bool(c.get("downed", false)) or bool(c.get("aloft", false)) or int(c.get("deck", -1)) != int(o["deck"]):
 			continue
 		var x := float(c.get("x", INF))
 		var s := float(c.get("s", INF))

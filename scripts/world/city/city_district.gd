@@ -24,20 +24,10 @@ var strip_x := PackedFloat32Array()     ## x of every ceiling light strip, for a
 var stats: Dictionary = {}     ## triangles, shapes and build time of the last build()
 
 const SEAM := 0.06     ## facet slabs overlap by this much, so a ray down the crease between two still hits
-## Collision height of a ramp parapet's end block over the ribbon (drawn CityStreets.END_H, 1.3 m). A box corner a mech
-## capsule can walk round must be either low enough to step onto or taller than the capsule's straight side (the Strider's
-## reaches 5.8 m): a corner whose top is in between (the 1.3 m block, the 2.5 m parapet guard, tried at 4 m too) met the
-## capsule's side with contacts that Godot's capsule-box solver let it sink into and then never left, every
-## move_and_slide blocked (section seed 9, deck 1, x -58 s -101; tests/test_ramp_stuck.gd). At 6.5 m the block, an
-## invisible post above the drawn 1.3 m, also covers the parapet guard's end corners.
-const END_GUARD := 6.5
-## m: how far below the deck a sinking ramp's ribbon is where its mouth guard ends (_ramp_collision). The parapet guard,
-## 2.5 m over a ribbon that sinks into a floor hole, has its top edge pass 2.2 m over the deck beside it, level with the
-## seam of a Strider's lower hemisphere: that edge pinned a Strider walking along the hole on the deck (section seed 9,
-## deck 0, x -72 s 178; tests/test_collision_survey.gd). The mouth guard, END_GUARD tall like the end blocks, covers the
-## parapet from the mouth until the guard's top is under 1.7 m over the deck (ribbon SUNK_DROP below), so the crossing
-## is inside it and its own end face's corner is low (steppable side of the band).
-const SUNK_DROP := 0.8
+## The ramp ends' guards (the end pylons, CityStreets.END_H, and a sinking ramp's raised mouth parapets,
+## CityStreets.MOUTH_TOP / MOUTH_DROP) are drawn as tall as they collide since R2.30a (2026-11-28); they were invisible
+## posts / walls (END_GUARD, SUNK_DROP) over a 1.3 m block and the 1 m parapet before. Why they are that tall:
+## CityStreets' constants.
 
 var _digest := 0
 
@@ -727,8 +717,8 @@ static func ring_points(col: Dictionary) -> PackedVector3Array:
 
 ## A ramp part a mech can walk: per facet piece one box tilted to the slope with its top face on the ribbon (reaching
 ## down to the floor along the embankment), one convex prism per parapet (PARAPET_GUARD tall, over the drawn 1 m) and one
-## box per edge beam, so neighbouring pieces meet with no step; the parapets' end blocks (END_GUARD tall); per pier its
-## plinth, shaft, cross-head and cross beam.
+## box per edge beam, so neighbouring pieces meet with no step; the parapets' end pylons and a sinking ramp's raised
+## mouth parapets (as drawn); per pier its plinth, shaft, cross-head and cross beam.
 func _ramp_collision(body: StaticBody3D, geo: CityGeo, r: Dictionary) -> int:
 	var span := CityStreets.ramp_span(r, plan.site.slab)
 	var x0 := float(r["x0"])
@@ -774,28 +764,27 @@ func _ramp_collision(body: StaticBody3D, geo: CityGeo, r: Dictionary) -> int:
 						Vector3(CityStreets.BEAM_W, CityStreets.BEAM_D, length))
 				count += 1
 		count += 3
-	# The parapets' end blocks, and each pier: plinth, shaft, cross-head (with its haunch) and the cross beam.
-	# An end block's collision is END_GUARD tall (invisible above the drawn END_H), so it also swallows the parapet's end.
+	# The parapets' end pylons (drawn as they collide, CityStreets._ramp: R2.30a), and each pier: plinth, shaft,
+	# cross-head (with its haunch) and the cross beam. A pylon is one box, the drawn one; it swallows the parapet's end.
+	# Tried 2026-11-28 and dropped, each pinning a Strider in tests/test_ramp_stuck.gd where the plain box never did:
+	# rounded vertical edges (CityGeo.rounded_box: 6 starts at pylon corners, seeds 1, 4, 6, 9) and a sloped pyramid cap
+	# as a convex prism over the box (seed 1, deck 0, x -65 s 167: the capsule's upper hemisphere under the cap's slope).
 	_col_kind = "ramp_end"
 	for eb in CityStreets.end_blocks(r, span):
-		var bh := END_GUARD + 0.3
-		_shape(body, geo.frame(eb.x, eb.y, eb.z), Vector3(0, END_GUARD - bh * 0.5, 0), Vector3(CityStreets.END_W, bh, CityStreets.END_L))
+		_shape(body, geo.frame(eb.x, eb.y, eb.z), CityStreets.end_shaft_center(), CityStreets.end_shaft_size())
 		count += 1
-	# A ramp sinking into a floor hole: the mouth guard over each parapet, from the mouth down to SUNK_DROP below the deck.
-	if r["role"] == "top":
-		_col_kind = "parapet"
-		var s_top := float(r["s_top"])
-		var dir := signf(float(r["s_foot"]) - s_top)
-		var s_end := s_top
-		while absf(s_end - s_top) < 40.0 and CityPlan.ramp_height(r, s_end) > -SUNK_DROP:
-			s_end += dir * 0.25
-		var sa := minf(s_top, s_end)
-		var sb := maxf(s_top, s_end)
+	# A ramp sinking into a floor hole: the raised parapet over each side (drawn, CityStreets.MOUTH_TOP over the deck),
+	# from the mouth down to CityStreets.MOUTH_DROP below the deck; its first END_L lie inside the end pylon.
+	var mg := CityStreets.mouth_guard(r)
+	if not is_nan(mg.x):
+		_col_kind = "ramp_mouth"
+		var sa := minf(mg.x, mg.y)
+		var sb := maxf(mg.x, mg.y)
 		for side: float in [-1.0, 1.0]:
 			var xo := x0 if side < 0.0 else x1
 			var xi := xo - side * CityStreets.PARAPET_W
 			_convex(body, Transform3D.IDENTITY, _parapet_points(geo, xo, xi, sa, sb, CityPlan.ramp_height(r, sa),
-					CityPlan.ramp_height(r, sb), 0.0, 0.0, END_GUARD))
+					CityPlan.ramp_height(r, sb), 0.0, 0.0, CityStreets.MOUTH_TOP))
 			count += 1
 	for s in CityStreets.pier_s(r, plan):
 		var hp := CityStreets.pier_heights(r, s)
@@ -816,7 +805,7 @@ func _ramp_collision(body: StaticBody3D, geo: CityGeo, r: Dictionary) -> int:
 ## One facet piece of a ramp parapet (x from xo to xi, s from sa to sb, ribbon heights ha / hb there) as a convex prism
 ## PARAPET_GUARD tall over the ribbon, its ends square to the faceted deck like the drawn parapet's, each end pushed out
 ## along the slope by da / db (the SEAM overlap with the next piece; 0 at the ramp's own ends, flush with the drawn end).
-## floor_top: the guard's top is at least this high over this deck's floor (the mouth guard: END_GUARD).
+## floor_top: the guard's top is at least this high over this deck's floor (the raised mouth parapet: CityStreets.MOUTH_TOP).
 static func _parapet_points(geo: CityGeo, xo: float, xi: float, sa: float, sb: float, ha: float, hb: float, da: float,
 		db: float, floor_top: float = -INF) -> PackedVector3Array:
 	var out := PackedVector3Array()

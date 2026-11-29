@@ -478,7 +478,7 @@ func _bay_spawns(stack: CityStack, what: String) -> void:
 			var tag := "%s: bay slot %d of %d" % [what, i, n]
 			var bc := mw.bay_contains(MissionWorld.ENTRY_ID, xf.origin + xf.basis.y * 2.0)
 			check(bool(bc["inside"]), "%s is inside the entry bay (%s)" % [tag, str(bc)])
-			check(float(bc["depth"]) > MissionWorld.BAY_ROWS[0] - 0.5 and float(bc["depth"]) < MissionGateDoor.BAY_DEPTH - MissionGateDoor.MARGIN - MissionWorld.SLOT_R + 0.1,
+			check(float(bc["depth"]) > MissionWorld.BAY_ROWS[0] - 0.5 and float(bc["depth"]) < MissionWorld.ENTRY_BAY_DEPTH - MissionGateDoor.MARGIN - MissionWorld.SLOT_R + 0.1,
 					"%s: between the front row and the bay's back (MissionWorld.slot_layout, %.1f m behind the door)" % [tag, float(bc["depth"])])
 			eq(stack.deck_at(xf.origin), k0, "%s is on the entry deck" % tag)
 			# Out through the door: straight, or aimed at the opening (slot_layout; test_bay_walkout sweeps the walk-out).

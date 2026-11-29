@@ -37,7 +37,9 @@ func setup() -> void:
 ## 1-5 (unchanged by the rooftop pass: captured before it). A change here changes every machine's district on purpose.
 ## Re-captured 2026-11-23 (city variety, docs/design/city-variety.md: service alleys and stand-alone road forms, both on
 ## by default): was {"1": "209989488eaa0e52", "1w": "e4ec580da1956459"} (still the plan with alleys 0, road_variety 0).
-const GOLDEN_PLAN := {"1": "bd1d848c575e85df", "1w": "3eb0728c9b4cffa2"}
+## Re-captured 2026-11-28 (building gaps R2.30c, CityPlan._close_gaps: no gap between two buildings in [3, 5) m; with
+## gap_close 0 the plan is the one before): was {"1": "bd1d848c575e85df", "1w": "3eb0728c9b4cffa2"}.
+const GOLDEN_PLAN := {"1": "2c6655a3f2bcd061", "1w": "b3ded322dcb045d0"}
 const GOLDEN_REACH := {
 	1: "1111111111101111111111011111101111111111",
 	2: "111111111111011111111111011111011111111111",

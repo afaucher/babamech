@@ -67,6 +67,12 @@ var parked := false               ## this step ran shut down (the barrel is park
 ## pivoting weapon fires along its parked barrel (Combat.FIXED_ARC_ENABLED off, the default) or holds with OUT_OF_ARC
 ## (on); the swivel always holds with OUT_OF_ARC. Shots always leave along the barrel, never bent toward the aim point.
 var hp_range := Vector4(-INF, INF, INF, INF)
+## LANDED (a hover chassis on its legs: the Wasp's chin turret): the hardpoint's catalog `pitch_down_landed_max` /
+## `pitch_up_landed_max` cap the pitch while `landed` (the rack sets it each step from MechController.grounded()), so a
+## gun near the ground never digs into it; INF = no landed limit (every walker, every other hardpoint).
+var pitch_down_landed := INF
+var pitch_up_landed := INF
+var landed := false
 
 
 func net_fields() -> Dictionary:
@@ -75,7 +81,8 @@ func net_fields() -> Dictionary:
 		"spin": Net.OWNER, "bloom": Net.OWNER, "charge": Net.OWNER, "held": Net.PRIVATE, "muzzle_at": Net.PRIVATE,
 		"aim_at": Net.PRIVATE, "hold_reason": Net.PRIVATE, "heat_due": Net.PRIVATE,
 		"body_basis": Net.PRIVATE, "aim_yaw": Net.OWNER, "aim_pitch": Net.OWNER, "aim_dir": Net.OWNER, "aim_from": Net.PRIVATE,
-		"_arc_held": Net.PRIVATE, "parked": Net.PRIVATE, "hp_range": Net.SPAWN, "frame": Net.LOCAL}
+		"_arc_held": Net.PRIVATE, "parked": Net.PRIVATE, "hp_range": Net.SPAWN, "frame": Net.LOCAL,
+		"pitch_down_landed": Net.SPAWN, "pitch_up_landed": Net.SPAWN, "landed": Net.PRIVATE}
 
 
 func setup(id: String, hp: String, shooter_id: String, shooter_peer: int, st: Dictionary) -> void:
@@ -115,7 +122,7 @@ func set_hardpoint_range(r: Vector4) -> void:
 ## "_l"), - yaw for one on the right; a centred hardpoint caps both sides with yaw_in_max. No keys: no limit.
 static func hardpoint_range(chassis_id: String, hp_id: String) -> Vector4:
 	var hp := {}
-	for h: Dictionary in MechCatalog.chassis(chassis_id)["hardpoints"]:
+	for h: Dictionary in MechCatalog.entry(chassis_id)["hardpoints"]:
 		if str(h["id"]) == hp_id:
 			hp = h
 	var y_in := float(hp.get("yaw_in_max", INF))
@@ -159,7 +166,17 @@ func aim_range() -> Vector4:
 	if lo > hi:             # no overlap (bad data): the hardpoint's limit nearest the weapon's range
 		lo = clampf(0.0, hp_range.x, hp_range.y)
 		hi = lo
-	return Vector4(lo, hi, minf(w.y, hp_range.z), minf(w.z, hp_range.w))
+	var down := minf(hp_range.z, pitch_down_landed) if landed else hp_range.z
+	var up := minf(hp_range.w, pitch_up_landed) if landed else hp_range.w
+	return Vector4(lo, hi, minf(w.y, down), minf(w.z, up))
+
+
+## The hardpoint's landed pitch caps, Vector2(down, up) (catalog `pitch_down_landed_max` / `pitch_up_landed_max`; INF = none).
+static func landed_pitch(chassis_id: String, hp_id: String) -> Vector2:
+	for h: Dictionary in MechCatalog.entry(chassis_id)["hardpoints"]:
+		if str(h["id"]) == hp_id:
+			return Vector2(float(h.get("pitch_down_landed_max", INF)), float(h.get("pitch_up_landed_max", INF)))
+	return Vector2(INF, INF)
 
 
 ## MINIMUM CONVERGENCE RANGE: a barrel pivoting `lateral` m off the mech's centreline that may turn at most `yaw_in`

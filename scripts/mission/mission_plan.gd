@@ -302,17 +302,20 @@ func _make_sources(sec: SectionPlan) -> void:
 					var half := sec.pillar_radius(k, int(c["pillar"])) if int(c["pillar"]) >= 0 else SectionPlan.LIFT_HALF
 					_add_source(sec, per_deck, k, "lift", "d%d_lift_%d" % [k, ci], mid + dir * (half + DOOR_GAP), dir, ci, "")
 			"ramp":
+				# The slope's own ends (ramp_run), not the whole-row span: the top source stands DOOR_GAP back from where
+				# the slope starts on the upper deck, the foot source DOOR_GAP on from where it ends on the lower deck,
+				# each facing away from the slope.
 				var x := (float(c["x0"]) + float(c["x1"])) * 0.5
-				var th_top: float = sec.row_theta[int(c["top_line"])]
-				var th_foot: float = sec.row_theta[int(c["foot_line"])]
-				var up := signf(th_top - th_foot)
 				var kt := int(c["from"])
 				var kf := int(c["to"])
+				var s_top := sec.ramp_run(ci, kt).x
+				var s_foot := sec.ramp_run(ci, kf).y
+				var up := signf(float(c["run_top"]) - float(c["run_foot"]))
 				var top_dir := Vector2(0.0, up)
 				_add_source(sec, per_deck, kt, "ramp", "d%d_ramp_%d" % [kt, ci],
-						Vector2(x, th_top * sec.radius_of(kt)) + top_dir * DOOR_GAP, top_dir, ci, "")
+						Vector2(x, s_top) + top_dir * DOOR_GAP, top_dir, ci, "")
 				_add_source(sec, per_deck, kf, "ramp", "d%d_ramp_%d" % [kf, ci],
-						Vector2(x, th_foot * sec.radius_of(kf)) - top_dir * DOOR_GAP, -top_dir, ci, "")
+						Vector2(x, s_foot) - top_dir * DOOR_GAP, -top_dir, ci, "")
 			"shaft":
 				var k := int(c["to"])
 				var mid := sec.connector_rect(ci, k).get_center()

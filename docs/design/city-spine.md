@@ -105,7 +105,7 @@ One road door type, everywhere; two specials.
   only while moving). No lock lamps, no progress display.
 - **Entry and exit bays**: behind each is the standard bay (20 m wide inside, 26 m deep, floor, roof), closed at the
   back by a static inner blast door: the docking side. The crew spawns inside the entry bay (two columns 10 m apart,
-  rows at 10 m and 18 m) and walks out when the door opens. Missions decides when it shuts again (proposal: once the
+  rows at 10 m and 18 m; as built since R2.31 a larger entry bay, slots along its walls: "As built: bulkhead doors") and walks out when the door opens. Missions decides when it shuts again (proposal: once the
   bay is empty) and when the exit opens; the win volume is the exit bay.
 - **Tram tunnel**: a 3.8 m wide, 4.6 m high, 40 m deep dark recess with walls, floor, roof and a back plate; the cars run on
   through the plate out of sight. The map stays sealed with the door open (`test_map_sealed` sweeps it).
@@ -220,7 +220,7 @@ level with the stop line (5.6-6 m): 6 m of flat service road between box and slo
 - `CityPlan._make_ramps` slopes over the run (was: cross line centre to centre, the floor cut starting at the run left a
   ~1.4 m lip at every mouth); every `CityPlan.ramps` part carries `run_top` / `run_foot` in its deck's s, so its
   `s_top` / `s_foot` lie on the run and every reader of them (drawing, `CityDistrict._ramp_collision` with its end
-  blocks, `END_GUARD`, the sunk-mouth guards `SUNK_DROP` and `_parapet_points`, `CityGraphs.court_open`, `floor_cuts`,
+  pylons, the raised mouth parapets (`CityStreets.mouth_guard`) and `_parapet_points`, `CityGraphs.court_open`, `floor_cuts`,
   `bridge_allowed` / `_bridged` / `bridge_clearance`, `CitySigns` hung ramp signs, the lab ramp cameras, `CityStation`,
   `BannerPlan`, `SiteFit`, `MissionAirDoors`, and the enemy / bot readers of `CityPlan.ramps`) follows with no code of
   its own. `CityDims.RAMP_INSET` and `ramp_part` are gone; `CityDims.ramp_run(plan, r)` returns the part's run.
@@ -231,6 +231,31 @@ level with the stop line (5.6-6 m): 6 m of flat service road between box and slo
   from 20 m before the mouth down to 16 m past the foot and back up, never stuck 2 s, never under the slope, deck changing
   once. The drawn ribbon's ends, the parts' ends and the floor cut's mouth are asserted equal (test_ramp_walk,
   test_spine_markings). test_city_stack / test_city_stack_walk measure the slope from `run_top` / `run_foot`.
+- **Visible ramp guards (R2.30a, 2026-11-28).** What a pilot sees at a ramp end is what collides (they were invisible
+  posts / walls over a 1.3 m end block and the 1 m parapet). Plain concrete, curb-coloured coping, no markings:
+  - **End pylon** at each parapet's end (both ends of every ramp: a top part's mouth, a bottom part's foot): the old end
+    block's footprint (0.8 m across, flush with the ramp's side, 1.2 m along the ribbon from its road end), now one box
+    `CityStreets.END_H` 6.8 m over the ribbon (from 0.3 m below it), concrete with a curb-coloured top, 0.3 m over the
+    raised parapet that meets it. It stands inside the ramp's footprint: its inner face 0.8 m in, the lane's edge line
+    0.9 m in; its road face at the slope's end, 6 m past the junction box, so the lanes, zebra and stop line stay clear.
+  - **Raised mouth parapet** on a sinking ramp (top part): over each parapet from the pylon to where the ribbon is
+    `MOUTH_DROP` 0.8 m below the deck (about 4.2 m from the mouth on a 0.19 grade, so ~3 m of wall past the pylon), a
+    0.5 m wall (the parapet's width, its faces continuing the parapet's) with a level top `MOUTH_TOP` 6.5 m over the deck,
+    meeting the pylon's side; it ends in a square step down to the ordinary 1 m parapet.
+  - Collision is built from the same numbers (`end_shaft_center` / `end_shaft_size`, `mouth_guard` with
+    `_parapet_points`): one box per pylon, a convex prism per raised parapet (from the mouth; its first 1.2 m inside the
+    pylon). Kinds `ramp_end`, `ramp_mouth` in the collision survey; shape counts unchanged. Tried and dropped, each
+    PINNING a Strider in tests/test_ramp_stuck.gd where the plain box never did: a rounded shaft
+    (`CityGeo.rounded_box`: 6 starts at pylon corners, seeds 1, 4, 6, 9) and a 0.3 m pyramid cap as a convex prism
+    (seed 1, deck 0, x -65 s 167). The ordinary parapet's guard (2.5 m over the ribbon, `PARAPET_GUARD`) is still
+    invisible above the drawn 1 m (not part of R2.30a).
+  - tests/test_ramp_mouth_guard.gd: a Strider and a Bulwark hopping at the raised parapet (thrust to 3 m while pushing
+    at it, apex 3.6-4.7 m over the deck, well over the ordinary guard) from the lane and from the deck land on the side
+    they started; with the guard lowered to the ordinary parapet the same hops cross (34 failures). Height is limited by
+    heat alone: a longer burn clears 6.5 m (a 3.5 m cut already peaks at 6.5-6.6 m from the deck), as it did the
+    invisible guard.
+    Shots `city-spine/ramp_guard_before.png` / `_after.png` (camera `spine_ramp`), `_close` (new camera
+    `spine_ramp_close`: the mouth from the service road's approach at 7 m) and `_foot` (`ramp_foot`, deck 1).
 
 **Spine trees (2026-11-27, done):** `CityPropLayout._spine_trees` puts a tree line down the middle of every rect of
 `CityDims.spine_planted` (medians and, on decks without track, the tram strip's verges), 2 m in from each end, about 15 m
@@ -255,11 +280,34 @@ apron (`CityDims.lift_aprons`, which `CityStreets` paints). `test_spine_markings
   tunnel), and the entry bay (22 m inside, 20 m usable) moves 5.8 m sideways off the tram tunnel (`MissionWorld.door_fit`,
   `plan_bay_span`). The plan's `road_door` / `tram_door` gates reach `CityWalls.section_gates` as they are (no derived
   doubles); other spine ends (`blast_door`, role "none") are ordinary 12.8 x 9 m wave gates.
-- Bay slots (`MissionWorld.slot_layout`, 2026-11-27): laid out for the Bulwark (r 3.6), columns 7.4 m apart as near the
-  door's centre line as the bay allows, rows 11.6 / 20.4 m; in the off-centre entry bay the far column steps back
-  (14.0 / 21.4 m) and both its slots face a point on the door plane so a straight walk passes the opening (frame X, door
-  centre 0, bay -16.8..5.2 on seed 1: (0.6, 11.6) straight, (-6.4, 14.0) aim 0.9, (0.6, 20.4) straight, (-6.73, 21.4)
-  aim 0.3). Swept with both capsules from every slot to 6 m past the door on seeds 1-30 (`tests/test_bay_walkout.gd`).
+- Entry bay and crew slots (R2.31, 2026-11-28, the user's pick: the SHALLOW bay; was: two columns 7.4 m apart, rows 11.6
+  / 20.4 m, which left a back-row pilot no way past idle front-row mechs; a deep 56 m bay with straight walk-outs was
+  proposed and turned down). Rule: from every slot a pilot can steer out of the bay past idle mechs (AFK, unflown) of the
+  widest chassis standing in all the other slots, every gap on the way at least `MissionWorld.SLOT_GAP` 7.8 m (a Bulwark
+  + 0.6 m), for crews of 1-4 and any chassis mix; nobody starts more than 25 m behind the door.
+  - **Entry bay** `ENTRY_BAY_W` 32 m wide x `ENTRY_BAY_DEPTH` 30 m deep inside (was 22 x 26), the tram-side wall where it
+    was (frame X 5.2 on the 40 m plan), widened to the free side (`plan_entry_span`: X -26.8 .. 5.2); roof `BAY_H` 18 m,
+    sealed plates, inner blast door at the back, all as before (`MissionGateDoor`, `bay_depth`, `use_to()`). Wave-gate
+    and exit bays unchanged. Air doors did not move (their rule reads the standard span); on seeds 5, 7 and 16 one stands
+    over the entry bay's widened part, 21 m up: its floor plate (19.8 m) above all the bay's plates (19.7 m).
+  - **Slots** (`MissionWorld.ENTRY_SLOTS`, `slot_layout`; frame X with the door centre 0 and + toward the tunnel, depth
+    behind the door plane; the same on seeds 1-30): the slots line the bay's back wall and its free-side wall, the floor
+    between them and the door stays open. 1: (0, 11.6) straight out (as before). 2: (0.6, 18), (-15, 18). 3: (0.6, 22),
+    (-12, 22), (-21.6, 11.8). 4: (0.6, 24.4), (-9, 24.4), (-21, 21.4), (-21.6, 11.8). Each faces mid-door, at most
+    `SLOT_TURN` 30 deg off straight out (so the two by the free-side wall face the door's side, not through it).
+    Seat order: nearest the centre line first. A bay pushed the other way mirrors them; one they do not fit gets the grid.
+  - Not met: a 7.8 m gap between EVERY two idle mechs. Two slots with no way out between them stand closer (crew 4:
+    (0.6, 24.4) / (-9, 24.4) 9.6 m centre to centre, a 2.4 m gap; crew 3: 12.6 m / 5.4 m). A search found no 4-slot
+    layout in this bay, at most 25 m deep, with every pair 7.8 m apart and every way out open (best: every pair 7.7 m
+    apart but a 7.6 m gap at the door).
+  - Tests: `tests/test_bay_walkout.gd` (seeds 1-30, crews 1-4: static Bulwarks in all other slots; for each slot the
+    widest route on a 0.25 m grid of the bay floor for its capsule grown 0.3 m, Strider and Bulwark, then swept along the
+    floor in the physics world; the narrowest gap on any route is 9.25 m), `tests/test_bay_bots.gd` (a CrewBot / MissionBot
+    Strider walks out from every slot of crews 1-4 past an idle Bulwark and static Bulwarks: 10 of 10 out in at most
+    3.6 s of game time), `test_door_fit` (the entry span vs tunnel, other bays, air doors; the slots fit, <= 25 m, facing),
+    `test_mission_world` (bay size, `bay_contains` in the corners / past both walls / other decks), `test_map_sealed`.
+    Shots: `city-spine/entry_bay_top.png` (straight down, roof hidden: the four slots and their facings),
+    `entry_bay_inside.png` (`tests/test_visual_entry_bay.gd`), `door_entry_open.png`.
 - Shots: `city-spine/door_entry_shut.png`, `door_entry_opening.png`, `door_entry_open.png`, `door_exit_shut.png`,
   `door_tram_open.png`, `door_tram_shut.png` (lab `--city site=stack,seed=1,deck=0,mission=doors,mission_phase=<shut|open>,camera=<entry_door|exit_door|tram_door>`).
 

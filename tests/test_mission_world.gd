@@ -25,7 +25,8 @@ func setup() -> void:
 	stack.build(sec)
 	var before := _fingerprint(stack)
 	# Re-captured 2026-11-23 (city variety: alleys + stand-alone road forms on by default); was 209989488eaa0e52.
-	eq(CityPlan.make({"seed": 1}).checksum(), "bd1d848c575e85df", "the district plan's golden checksum")
+	# Re-captured 2026-11-28 (building gaps R2.30c, CityPlan._close_gaps); was bd1d848c575e85df.
+	eq(CityPlan.make({"seed": 1}).checksum(), "2c6655a3f2bcd061", "the district plan's golden checksum")
 	var plan := _as_dict(MissionLab.make_plan(stack))
 	plan["sources"].append({"id": "ramp1", "deck": 0, "kind": "ramp", "x": 0.0, "s": 0.0})
 	plan["sources"].append({"id": "shaft1", "deck": 0, "kind": "shaft", "x": 0.0, "s": 0.0})
@@ -598,19 +599,39 @@ func _bulkhead_doors(mw: MissionWorld) -> void:
 	var fr := e["frame"] as Transform3D
 	var inside := mw.bay_contains(MissionWorld.ENTRY_ID, (e["center"] as Vector3) + fr.basis.y.normalized() * 2.0)
 	check(bool(inside["inside"]) and not bool(inside["doorway"]), "the bay's centre is inside, not in the doorway (%s)" % str(inside))
-	near(float(inside["depth"]), (MissionGateDoor.USE_FROM + MissionGateDoor.USE_TO) * 0.5, 0.3, "its depth behind the door plane")
+	near(float(inside["depth"]), (MissionGateDoor.USE_FROM + ed.use_to()) * 0.5, 0.3, "its depth behind the door plane")
 	var street := mw.bay_contains(MissionWorld.ENTRY_ID, (e["exit"] as Vector3) + fr.basis.y.normalized() * 2.0)
 	check(not bool(street["inside"]) and float(street["depth"]) < -5.0, "the street in front is outside, negative depth (%s)" % str(street))
 	var plane := mw.bay_contains(MissionWorld.ENTRY_ID, fr * Vector3(2.0, 2.0, 0.5))
 	check(bool(plane["doorway"]), "at the door plane: the doorway (%s)" % str(plane))
 	var beside := mw.bay_contains(MissionWorld.ENTRY_ID, fr * Vector3(ed.ix1 + 2.5, 2.0, -15.0))
 	check(not bool(beside["inside"]), "beside the bay's wall: outside")
-	var back := mw.bay_contains(MissionWorld.ENTRY_ID, fr * Vector3(ed.icenter, 2.0, -(MissionGateDoor.BAY_DEPTH + 2.0)))
+	var back := mw.bay_contains(MissionWorld.ENTRY_ID, fr * Vector3(ed.icenter, 2.0, -(ed.bay_depth + 2.0)))
 	check(not bool(back["inside"]), "behind the back wall: outside")
+	# The entry bay's own size (R2.31: ENTRY_BAY_W x ENTRY_BAY_DEPTH, widened on its free side; the exit bay standard).
+	near(ed.bay_depth, MissionWorld.ENTRY_BAY_DEPTH, 0.001, "the entry bay is ENTRY_BAY_DEPTH deep")
+	near(ed.ix1 - ed.ix0, MissionWorld.ENTRY_BAY_W, 0.01, "the entry bay is ENTRY_BAY_W wide (%.2f..%.2f)" % [ed.ix0, ed.ix1])
+	var xd := mw._doors[MissionWorld.EXIT_ID] as MissionGateDoor
+	near(xd.bay_depth, MissionGateDoor.BAY_DEPTH, 0.001, "the exit bay keeps the standard depth")
+	# (deep in the bay the ring's floor rises off the door's flat frame: probe 2 m over the floor at an arc point)
+	var on_floor := func(lx: float, dep: float) -> Vector3:
+		var ap := ed.arc(lx, dep)
+		return mw.stack.from_deck_arc(int(e["deck"]), ap.x, ap.y, 2.0)
+	var deep := mw.bay_contains(MissionWorld.ENTRY_ID, on_floor.call(ed.ix0 + 2.0, ed.bay_depth - 2.0))
+	check(bool(deep["inside"]), "the entry bay's far back corner on its free side is inside (%s)" % str(deep))
+	near(float(deep["depth"]), ed.bay_depth - 2.0, 0.05, "and its depth")
+	var past_free := mw.bay_contains(MissionWorld.ENTRY_ID, on_floor.call(ed.ix0 - 2.5, ed.bay_depth - 3.0))
+	check(not bool(past_free["inside"]), "past the entry bay's free-side wall: outside")
+	var past_tram := mw.bay_contains(MissionWorld.ENTRY_ID, on_floor.call(ed.ix1 + 2.5, ed.bay_depth - 3.0))
+	check(bool(mw.bay_contains(MissionWorld.ENTRY_ID, on_floor.call(ed.ix1 - 2.5, ed.bay_depth - 3.0))["inside"]), "inside its tram-side wall near the back: inside")
+	check(not bool(past_tram["inside"]), "past its tram-side wall near the back: outside")
+	for sl: Transform3D in mw.bay_slots(MissionWorld.ENTRY_ID, 4):
+		check(bool(mw.bay_contains(MissionWorld.ENTRY_ID, sl.origin + sl.basis.y * 2.0)["inside"]), "an entry slot of 4 is inside the entry bay")
 	eq(mw.bay_contains("nope", Vector3.ZERO), {"inside": false, "doorway": false, "depth": 0.0}, "an unknown id: nothing")
 	# Another deck at the same x / s is neither inside nor in the doorway (the bay's floor - 1 m to its roof).
 	var st := mw.stack
-	for probe: Array in [["the bay's centre", (e["center"] as Vector3) + fr.basis.y.normalized() * 2.0], ["the doorway", fr * Vector3(2.0, 2.0, 0.5)]]:
+	for probe: Array in [["the bay's centre", (e["center"] as Vector3) + fr.basis.y.normalized() * 2.0], ["the doorway", fr * Vector3(2.0, 2.0, 0.5)],
+			["the bay's far back corner", on_floor.call(ed.ix0 + 2.0, ed.bay_depth - 2.0)]]:
 		var pa := st.to_deck_arc(probe[1])
 		for dk: int in [-1, 1]:
 			var k2 := int(pa["deck"]) + dk

@@ -338,6 +338,7 @@ func _place(id: int, m: MechController) -> void:
 	var xf := redeploy_transform(id, m)
 	m.global_transform = xf
 	m.velocity = Vector3.ZERO
+	m.set_landed(true)   # a hover chassis (the Wasp) redeploys on its legs; no effect on a walker
 	var rig := MechSpawn.rig_of(m)
 	if rig != null:
 		rig.gait.reset([])

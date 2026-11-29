@@ -20,12 +20,15 @@ const SAMPLE := 600.0
 ## forms: no signal over pedestrian streets / courts, loops only round blocks with vehicle roads, one loop per lane). Was
 ## 1: 509c51ad1d41d49a / 742568104e969d8d, 2: 504b06bd82a5a9ab / f95817faffc270f1, 3: 14c5573cbbee8a40 / 3daf84e9a4299bca
 ## (plan 209989488eaa0e52).
+## Re-captured 2026-11-28 with the stand-alone plan after the building gaps (R2.30c: buildings grown to close 3 - 5 m gaps,
+## so doors and walk links move; life code unchanged). Was 1: cde9f443947f3108 / 9871bde2f8293485, 2: 663736b939fb3227 /
+## 4f11c6e60adf44b5, 3: 8d12b766dfd8f264 / a3fb3d0f9cf1877b (plan bd1d848c575e85df).
 const GOLDEN := {
-	1: ["cde9f443947f3108", "9871bde2f8293485"],
-	2: ["663736b939fb3227", "4f11c6e60adf44b5"],
-	3: ["8d12b766dfd8f264", "a3fb3d0f9cf1877b"],
+	1: ["ec2544f19c7dfa88", "d7de91f0bfed195b"],
+	2: ["28e39507faae4a0d", "3d6a5718b1bcfc76"],
+	3: ["5ddd218520c37647", "f386f7c5bb88d040"],
 }
-const GOLDEN_PLAN_SEED1 := "bd1d848c575e85df"
+const GOLDEN_PLAN_SEED1 := "2c6655a3f2bcd061"
 
 var stack: CityStack
 var life: AmbientLife
