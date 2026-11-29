@@ -124,15 +124,20 @@ static func fit_r() -> float:
 ## byte for byte, plus fit = true, moved_for_fit = false. Otherwise, among the candidates snap would accept (inside
 ## `reach`, clear), in snap's order (score, then s, then x), the first that the disc reaches wins. If none does, the
 ## nearest clear ROAD point (not on a block) within FIT_FALLBACK x reach that it reaches (nearest first, ties smaller s
-## then x). If even that fails, snap's pick with fit = false. Adds keys: fit, moved_for_fit.
+## then x). "Reaches" is two tests, both plan data (R2.29, 2026-11-28): the fit disc gets there from the walk graph
+## (FitMask.query) AND the widest capsule (CityPlan.MECH_R_MAX) gets there from the deck's arrival point
+## (arrival_reach(plan).has(pt, FIT_GOAL x obj_r): the REACH flood). NO LAST RESORT: when nothing passes, ok = false and
+## fit = false, x / s / h still snap's pick (never the origin): the caller reports it (MissionWorld._site warns).
+## Adds keys: fit, moved_for_fit.
 static func snap_fit(d: CityDistrict, site: Vector2, reach: float, clear_r: float, avoid: Array, obj_r: float) -> Dictionary:
 	var plan := d.plan
 	var out := snap(d, site, reach, clear_r, avoid)
 	var fm := mask(plan)
 	var goal_r := obj_r * FIT_GOAL
 	var q := fm.query(avoid, goal_r)
+	var rm := arrival_reach(plan)
 	var old_at := Vector2(float(out["x"]), float(out["s"]))
-	if q.reaches(old_at):
+	if q.reaches(old_at) and rm.has(old_at, goal_r):
 		out["fit"] = true
 		out["moved_for_fit"] = false
 		return out
@@ -146,7 +151,7 @@ static func snap_fit(d: CityDistrict, site: Vector2, reach: float, clear_r: floa
 	for key: Array in keyed:
 		var pt := Vector2(float(key[2]), float(key[1]))
 		if (cx["inner"] as Rect2).has_point(pt) and clear_at(d, pt, clear_r, cx["blockers"], cx["cuts"], avoid, cx["items"], cx["aprons"]) \
-				and q.reaches(pt):
+				and q.reaches(pt) and rm.has(pt, goal_r):
 			picked = pt
 			break
 	if picked == Vector2.INF:
@@ -157,10 +162,11 @@ static func snap_fit(d: CityDistrict, site: Vector2, reach: float, clear_r: floa
 			if in_rects(fx["blocks"], pt):
 				continue
 			if (fx["inner"] as Rect2).has_point(pt) and clear_at(d, pt, clear_r, fx["blockers"], fx["cuts"], avoid, fx["items"], fx["aprons"]) \
-					and q.reaches(pt):
+					and q.reaches(pt) and rm.has(pt, goal_r):
 				picked = pt
 				break
 	if picked == Vector2.INF:
+		out["ok"] = false
 		out["fit"] = false
 		out["moved_for_fit"] = false
 		return out
@@ -207,21 +213,33 @@ static func reachable(plan: CityPlan, from: Vector2, point: Vector2, r: float = 
 
 
 ## The REACH flood of plan's deck for radius r from `from` (cached per plan, radius and 1 m cell of `from`): has(point).
+## Its obstacle grid: the plan's fit mask (SiteFit.mask) when r is fit_r(), else a FitMask of radius r built without
+## walk-graph seeds (the flood never reads them; `free` is the same grid either way, test_site_fit checks both).
 static func reach_mask(plan: CityPlan, from: Vector2, r: float = CityPlan.MECH_R_MAX) -> ReachMask:
 	var key := "%.2f:%d:%d" % [r, floori(from.x), floori(from.y)]
 	if plan.reach_masks.has(key):
 		return plan.reach_masks[key]
-	var fit_key := "fit:%.2f" % r
-	var fm: FitMask = plan.reach_masks.get(fit_key)
-	if fm == null:
-		fm = FitMask.new()
-		fm.build(plan, r)
-		plan.reach_masks[fit_key] = fm
+	var fm: FitMask
+	if is_equal_approx(r, fit_r()):
+		fm = mask(plan)
+	else:
+		var fit_key := "fit:%.2f" % r
+		fm = plan.reach_masks.get(fit_key)
+		if fm == null:
+			fm = FitMask.new()
+			fm.build(plan, r, false)
+			plan.reach_masks[fit_key] = fm
 	var rm := ReachMask.new()
 	rm.m = fm
 	rm.flood(plan, from)
 	plan.reach_masks[key] = rm
 	return rm
+
+
+## The placement reach of plan's deck (R2.29): the REACH flood of the widest capsule (CityPlan.MECH_R_MAX) from
+## arrival(plan). snap_fit and the depot placer accept a site only when this reaches it (cached like reach_mask).
+static func arrival_reach(plan: CityPlan) -> ReachMask:
+	return reach_mask(plan, arrival(plan), CityPlan.MECH_R_MAX)
 
 
 ## The arrival point the plan exposes for its deck (arc coordinates; see REACH): ARRIVAL_IN in from the middle of the
@@ -295,18 +313,41 @@ class ReachMask extends RefCounted:
 				start = _nearest_free(best)
 		if start < 0:
 			return
-		var q := PackedInt32Array([start])
+		# 4-neighbour BFS, unrolled (no per-cell Array: the flood is most of a deck's ~200k cells). The cells reached do
+		# not depend on the visiting order.
+		var nx := m.nx
+		var total := nx * m.ns
+		var fr := m.free
+		var q := PackedInt32Array()
+		q.resize(total)
+		q[0] = start
+		var tail := 1
 		reached[start] = 1
 		var head := 0
-		while head < q.size():
+		while head < tail:
 			var c := q[head]
 			head += 1
-			var i := c % m.nx
-			for nb: int in [c - 1 if i > 0 else -1, c + 1 if i < m.nx - 1 else -1, c - m.nx, c + m.nx]:
-				if nb < 0 or nb >= reached.size() or reached[nb] == 1 or m.free[nb] == 0:
-					continue
+			var i := c % nx
+			var nb := c - 1
+			if i > 0 and reached[nb] == 0 and fr[nb] == 1:
 				reached[nb] = 1
-				q.append(nb)
+				q[tail] = nb
+				tail += 1
+			nb = c + 1
+			if i < nx - 1 and reached[nb] == 0 and fr[nb] == 1:
+				reached[nb] = 1
+				q[tail] = nb
+				tail += 1
+			nb = c - nx
+			if nb >= 0 and reached[nb] == 0 and fr[nb] == 1:
+				reached[nb] = 1
+				q[tail] = nb
+				tail += 1
+			nb = c + nx
+			if nb < total and reached[nb] == 0 and fr[nb] == 1:
+				reached[nb] = 1
+				q[tail] = nb
+				tail += 1
 
 	## The free cell nearest p within REACH_SNAP (ties: lower index), -1 when none.
 	func _nearest_free(p: Vector2) -> int:
@@ -350,7 +391,8 @@ class FitMask extends RefCounted:
 	var build_ms := 0.0
 	var graph_ms := 0.0              ## of which CityPlan.walk_graph()
 
-	func build(plan: CityPlan, radius: float) -> void:
+	## with_seeds false: leave `seeds` all 0 and skip the walk graph (REACH floods never read them; `free` is the same).
+	func build(plan: CityPlan, radius: float, with_seeds: bool = true) -> void:
 		var t0 := Time.get_ticks_usec()
 		r = radius
 		var e := plan.extent
@@ -400,6 +442,9 @@ class FitMask extends RefCounted:
 		# Seeds: along every walk-graph edge, every half metre.
 		seeds.resize(nx * ns)
 		seeds.fill(0)
+		if not with_seeds:
+			build_ms = float(Time.get_ticks_usec() - t0) / 1000.0
+			return
 		var tg := Time.get_ticks_usec()
 		var g := CityGraphs.walk_graph(plan)
 		graph_ms = float(Time.get_ticks_usec() - tg) / 1000.0
@@ -643,7 +688,8 @@ static func gate_aprons(plan: CityPlan) -> Array[Rect2]:
 ##         wedges: any gap between the depot and a wall is >= 2 x fit_r() + RING_W);
 ##   STAND the standing spot's cell is open (the widest capsule stands there, within claim range);
 ##   REACH the standing spot connects (8-neighbour, open cells, never through the depot) to a cell on the deck's walk
-##         graph (the mask's seeds): the widest mech gets there from the street network.
+##         graph (the mask's seeds): the widest mech gets there from the street network; and (R2.29) the widest capsule
+##         gets from the deck's arrival point to within CLAIM_RANGE - STAND_GAP (1.4 m) of it (SiteFit.arrival_reach).
 ## NO FALLBACK: when nothing passes within PLACE_REACHES (tier 0), the same rules over the whole deck on a PLACE_FAR_STEP
 ## grid nearest first (tier 1), then without the walk-edge gap (tier 2: the fit rule already keeps every passage open);
 ## nothing on the deck -> the depot is not placed (unplaced; its cores are not moved elsewhere).
@@ -825,6 +871,7 @@ class DepotPlacer extends RefCounted:
 	var _stamp: PackedInt32Array      ## find_site: REACH search visit stamps
 	var _stamp_n := 0
 	var _keep: Dictionary = {}        ## deck -> keep_out(k) (built once per deck)
+	var _arrive: SiteFit.ReachMask    ## find_site: the deck's arrival reach (SiteFit.arrival_reach)
 
 	## The keep-out of deck k (see KEEP-OUT): {roads: [Rect2 road strips], rects: [Rect2 ramps / cuts, already grown],
 	## caps: [[Vector2 a, Vector2 b, float r]] corridors, discs (a == b) and walk edges}.
@@ -883,6 +930,7 @@ class DepotPlacer extends RefCounted:
 		var ko := keep_out(k)
 		var avoid := _avoid(k)
 		var m := SiteFit.mask(d.plan)
+		_arrive = SiteFit.arrival_reach(d.plan)
 		_open = m.free.duplicate()
 		for av: Array in avoid:
 			_block_disc(m, av[0], float(av[1]) + m.r)
@@ -950,11 +998,11 @@ class DepotPlacer extends RefCounted:
 			why["clear"] = int(why.get("clear", 0)) + 1
 			return {}
 		var face := SiteFit._road_face(ko, pt, faces)
-		if not _reaches_walk(m, SiteFit.footprint_rect(pt, face), SiteFit.stand_point(pt, face)):
+		if not _stand_reaches(m, pt, face):
 			# the chosen facing's stand spot is cut off: try the others before giving up on the point
 			var ok_f := -1
 			for f in faces:
-				if f != face and _reaches_walk(m, SiteFit.footprint_rect(pt, f), SiteFit.stand_point(pt, f)):
+				if f != face and _stand_reaches(m, pt, f):
 					ok_f = f
 					break
 			if ok_f < 0:
@@ -964,6 +1012,14 @@ class DepotPlacer extends RefCounted:
 		g["face"] = face
 		g["snapped"] = not pt.is_equal_approx(at)
 		return g
+
+	## Facing f of a depot at pt passes REACH: its stand spot connects to the walk graph's cells (_reaches_walk) AND the
+	## widest capsule gets from the deck's arrival point to within CLAIM_RANGE - STAND_GAP of it (SiteFit.arrival_reach,
+	## R2.29: so it stands inside claim range of the footprint).
+	func _stand_reaches(m: SiteFit.FitMask, pt: Vector2, f: int) -> bool:
+		var sp := SiteFit.stand_point(pt, f)
+		return _reaches_walk(m, SiteFit.footprint_rect(pt, f), sp) \
+				and _arrive.has(sp, MissionDepots.CLAIM_RANGE - SiteFit.STAND_GAP)
 
 	## The fit-mask cell offsets (relative to the cell under the candidate) of the RING round a footprint of orientation `o`
 	## (0: faces 0 / 2, 1: faces 1 / 3), for candidates on `at`'s 1 m grid (every candidate shares its fractional offset, so

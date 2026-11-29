@@ -149,6 +149,48 @@ const REACH_AGREE := 0.95        ## share of all cells where REACH and the physi
 const REACH_AGREE_OPEN := 0.85   ## share of the cells either reaches where both do
 
 
+## REACH reuse (R2.29, 2026-11-28): at fit_r() the flood runs on the plan's own fit mask (SiteFit.mask) and reaches exactly
+## the cells a flood on a freshly built grid does; at MECH_R_MAX its seedless grid has the same free cells as a seeded one;
+## the flood (unrolled BFS) reaches exactly what a plain reference flood from the same start cell reaches.
+func _reuse_checks(plan: CityPlan, from: Vector2, rm: SiteFit.ReachMask, tag: String) -> void:
+	var reuse := SiteFit.reach_mask(plan, from, SiteFit.fit_r())
+	check(reuse.m == SiteFit.mask(plan), "%s: the fit_r() flood reuses plan.fit_mask" % tag)
+	var fresh := SiteFit.FitMask.new()
+	fresh.build(plan, SiteFit.fit_r())
+	var frm := SiteFit.ReachMask.new()
+	frm.m = fresh
+	frm.flood(plan, from)
+	check(frm.start == reuse.start and frm.reached == reuse.reached, "%s: the reused and fresh fit_r() masks agree" % tag)
+	var seeded := SiteFit.FitMask.new()
+	seeded.build(plan, CityPlan.MECH_R_MAX)
+	check(seeded.free == rm.m.free, "%s: the seedless MECH_R_MAX grid has the seeded grid's free cells" % tag)
+	check(_ref_flood(rm.m, rm.start) == rm.reached, "%s: the flood matches a reference flood" % tag)
+
+
+static func _ref_flood(m: SiteFit.FitMask, start: int) -> PackedByteArray:
+	var out := PackedByteArray()
+	out.resize(m.nx * m.ns)
+	out.fill(0)
+	if start < 0:
+		return out
+	var stack: Array[int] = [start]
+	out[start] = 1
+	while not stack.is_empty():
+		var c: int = stack.pop_back()
+		var i := c % m.nx
+		var j := c / m.nx
+		for dv: Vector2i in [Vector2i(-1, 0), Vector2i(1, 0), Vector2i(0, -1), Vector2i(0, 1)]:
+			var ii := i + dv.x
+			var jj := j + dv.y
+			if ii < 0 or jj < 0 or ii >= m.nx or jj >= m.ns:
+				continue
+			var nb := jj * m.nx + ii
+			if out[nb] == 0 and m.free[nb] == 1:
+				out[nb] = 1
+				stack.append(nb)
+	return out
+
+
 func _reach_seed(seed_n: int) -> void:
 	var sec := SectionPlan.make({"seed": float(seed_n)})
 	var stack := CityStack.new()
@@ -164,6 +206,7 @@ func _reach_seed(seed_n: int) -> void:
 		var tag := "REACH seed %d deck %d" % [seed_n, k]
 		check(rm.start >= 0, "%s: the flood starts near the arrival (%.0f, %.0f)" % [tag, from.x, from.y])
 		check(rm == SiteFit.reach_mask(plan, from), "%s: the mask is cached on the plan" % tag)
+		_reuse_checks(plan, from, rm, tag)
 		# Roads: the crossing nearest the arrival, and most crossings.
 		var g := CityGraphs.walk_graph(plan)
 		var nodes: Array = g["nodes"]

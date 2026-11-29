@@ -427,6 +427,7 @@ func _c_pose_doors() -> void:
 
 func _c_fit(d: CityDistrict) -> void:
 	SiteFit.mask(d.plan)
+	SiteFit.arrival_reach(d.plan)    # the R2.29 arrival flood snap_fit also checks (here, not in the first site's chunk)
 
 
 func _c_site(o: Dictionary, clear_r: float) -> void:
@@ -930,6 +931,11 @@ func _site(o: Dictionary, d: CityDistrict, clear_r: float) -> Dictionary:
 	var out := SiteFit.snap_fit(d, at, snap_reach(o), clear_r, avoid, obj_radius(o))
 	out["deck"] = d.plan.deck
 	out["clear"] = clear_r
+	if not bool(out.get("fit", false)):
+		# R2.29: no clear site within reach the widest mech gets to from the deck's arrival (snap_fit has no last resort).
+		# The piece still stands at snap's pick (never the origin) so the mission runs; ok / fit = false tell the caller.
+		push_warning("[mission world] %s (%s, deck %d): no reachable clear site near (%.0f, %.0f); placed at snap's pick (%.1f, %.1f) unreachable" % [
+				str(o.get("id")), str(o.get("type", "")), d.plan.deck, at.x, at.y, float(out["x"]), float(out["s"])])
 	_sites[o.get("id")] = out
 	return out
 
@@ -1830,7 +1836,8 @@ func _light(id: Variant, door: Node3D, kind: String, on: bool) -> void:
 # --- Flag, zones, asset, hold -------------------------------------------------------------------------------------------------
 
 ## Where flag objective `id` stands: {deck, x, s, h, snapped, ok, fit, moved_for_fit} ({} for unknown ids). ok = false: no
-## clear ground inside the radius, the plan's site kept. fit: the widest mech reaches the zone (SiteFit.snap_fit);
+## clear ground inside the radius, the plan's site kept; or (fit = false too) no clear site the widest mech reaches from
+## the deck's arrival, snap's pick kept and a warning logged. fit: the widest mech reaches the zone (SiteFit.snap_fit);
 ## moved_for_fit: the old snap's pick was moved for that.
 func flag_site(id: Variant) -> Dictionary:
 	return (_sites.get(id, {}) as Dictionary).duplicate() if _flags.has(id) else {}

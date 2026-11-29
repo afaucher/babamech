@@ -611,6 +611,10 @@ every chassis in `MechCatalog`). The fit disc is that + 0.5 m = 4.1 m, so the wa
   first reachable candidate among those `snap_site` would accept, in its order (score, then s, then x). If none is
   reachable, the nearest clear road point (not on a block) within 2 x the snap distance. If that fails too, `snap_site`'s
   pick with `fit = false`.
+- Reachable from the arrival (R2.29, 2026-11-28): "reachable" above also needs `SiteFit.arrival_reach(plan)` (the REACH
+  flood of a `MECH_R_MAX` disc from `SiteFit.arrival`) to reach within 0.9 x radius of the point; depots need it within
+  `CLAIM_RANGE - STAND_GAP` (1.4 m) of the stand spot. No last resort any more: nothing passing gives `ok = false`,
+  `fit = false` (snap's pick kept, MissionWorld warns). The flood runs in the "fit d<k>" chunk.
 - Cost: the mask is built once per deck that has a flag or relay, in its own setup chunk ("fit d<k>", about 5-8 ms) and
   cached on the plan. A site whose old pick stands adds well under 1 ms. A site that moves costs 12-20 ms in its chunk.
 - Seeds 1-7 and 9 (default MissionPlan): 5 sites moved, 2-9 m each, all flags inside downtown blocks: seed 4 d1_p and
