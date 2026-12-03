@@ -71,7 +71,9 @@ func run_host() -> void:
 	await wait_reports("fly1", 1, 10.0)
 	await _agree_pos(b, pb, "after the climb", "pos1")
 	check(not pb.mech.grounded() and pb.mech.altitude() > y0 + 6.0, "A's puppet is flying (alt %.1f)" % pb.mech.altitude())
-	command(b, "fly", {"key": "fly2", "climb": 0.0, "move": Vector2(1, 0), "t": 1.2})
+	# (0.6 s: since the full-body collider, 2026-11-29, a 1.2 s strafe took the 9.7 m fan deck over a ledge on the entry
+	# bay's side, where it rested 9.5 m up instead of landing)
+	command(b, "fly", {"key": "fly2", "climb": 0.0, "move": Vector2(1, 0), "t": 0.6})
 	await wait_reports("fly2", 1, 10.0)
 	await _agree_pos(b, pb, "after the strafe", "pos2")
 	command(b, "fly", {"key": "fly3", "climb": -1.0, "move": Vector2.ZERO, "t": 6.0, "until_landed": true})
@@ -93,6 +95,8 @@ func run_host() -> void:
 	command(b, "hurt", {"key": "hurt2", "comp": "leg_r", "amount": 1000.0, "fall": true})
 	check(await until(func() -> bool: return tb.disabled, 5.0), "A sees B downed (fan loss)")
 	check(pb.mech.working_fans() == 1 and pb.mech.downed and not pb.mech.can_fly(), "A's puppet: one fan, downed, cannot fly")
+	var pm := MechSpawn.rig_of(pb.mech).model
+	check(pm.fan_broken(1) and not pm.fan_broken(-1), "A's puppet shows B's right fan destroyed (bent guard, jammed rotor)")
 	if check(await wait_reports("hurt2", 1, 15.0), "B fell"):
 		var h: Dictionary = reported(b, "hurt2")
 		check(bool(h["disabled"]) and bool(h["grounded"]) and float(h["alt"]) < 0.6, "B is down on its legs (%s)" % [h])
@@ -107,6 +111,7 @@ func run_host() -> void:
 	check(n > 0 and rack.activate(n), "A launches its repair drone")
 	check(await until(func() -> bool: return not tb.disabled, 12.0), "A sees B revived")
 	check(await until(func() -> bool: return pb.mech.working_fans() == 2 and pb.mech.can_fly(), 3.0), "A's puppet: both fans back, can fly")
+	check(not pm.fan_broken(1), "A's puppet: the right fan looks whole again")
 	command(b, "fly", {"key": "fly5", "climb": 1.0, "move": Vector2.ZERO, "t": 1.0})
 	if check(await wait_reports("fly5", 1, 10.0), "B tried to lift off"):
 		var f: Dictionary = reported(b, "fly5")
@@ -221,6 +226,7 @@ func _agree_pos(b: int, pb: MechPuppet, tag: String, key: String) -> void:
 		return
 	var r: Dictionary = reported(b, key)
 	var off := pb.mech.global_position.distance_to(r["pos"] as Vector3)
-	print("[net_wasp] %s %s: B alt %.2f, A's puppet alt %.2f, %.2f m off" % [link, tag, float(r["alt"]), pb.mech.altitude(), off])
+	print("[net_wasp] %s %s: B alt %.2f, A's puppet alt %.2f, %.2f m off (B at %s, A's own mech at %s)" % [link, tag, float(r["alt"]),
+		pb.mech.altitude(), off, str(pb.mech.global_position), str(td.mech.global_position) if td.mech != null else "-"])
 	check(off < POS_TOL, "%s: A's puppet within %.1f m of B (%.2f)" % [tag, POS_TOL, off])
 	check(absf(pb.mech.altitude() - float(r["alt"])) < POS_TOL, "%s: the altitudes agree (%.2f vs %.2f)" % [tag, pb.mech.altitude(), float(r["alt"])])

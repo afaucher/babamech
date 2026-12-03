@@ -110,7 +110,7 @@ func _play() -> void:
 		if wave_first.has(w) and not bool(e["follow"]):
 			if bool(e["bay"]):
 				staged += 1
-				near(float(wave_first[w]), float(e["t"]), 0.5, "bay group %s spawns (staged) at its order" % w)
+				near(float(wave_first[w]), float(e["t"]), 0.5, "group %s spawns (staged) at its order" % w)
 			else:
 				near(float(wave_first[w]), float(e["open_at"]), 0.5, "group %s spawns at its door's open_at" % w)
 		if bool(e["follow"]) or str(e["reason"]) != "build":
@@ -235,7 +235,9 @@ func _on_order(o: Dictionary) -> void:
 		if p["wave"] == o["wave"]:
 			follow = true
 	orders.append({"t": mf.now(), "wave": str(o["wave"]), "deck": int(o["deck"]), "open_at": float(o["open_at"]),
-		"follow": follow, "reason": str(o.get("reason", "")), "bay": not mf.source_bay(str(o["source"])).is_empty()})
+		"follow": follow, "reason": str(o.get("reason", "")),
+		# Staged at the order (W1.7): a gate bay / lift car, or a ramp / shaft / car-less lift it can stage in.
+		"bay": not mf.source_bay(str(o["source"])).is_empty() or mf._can_stage(str(o["source"]), int(o["deck"]))})
 
 
 func _tick() -> void:

@@ -9,14 +9,15 @@ extends RefCounted
 ## then opened at 10). Cameras mission_gate / mission_flag / mission_asset stand at a mech's eye height (8 m)
 ## 40-60 m off the piece, on the piece's deck; mission_bay looks into the gate's staging bay from the street (22 m out,
 ## 6.5 m up), mission_lift into the lift car from its plaza (24 m out, 6 m up); entry_door / exit_door look at the entry / exit road door from the main road (the bay visible through it
-## when open), tram_door at the s0 tram door from beside the track.
+## when open), entry_bay at the entry door from inside its bay (near the back wall, 8 m up: the crew's view out), tram_door
+## at the s0 tram door from beside the track.
 ##   --city site=stack,seed=1,mission=all,mission_phase=warn,camera=mission_gate
 ##   --city site=stack,seed=1,deck=0,mission=doors,mission_phase=open,camera=entry_door
 
 const MODES := ["off", "doors", "flag", "asset", "all"]
 const PHASES := ["loop", "shut", "warn", "opening", "open", "sealed", "alien", "ours", "intact", "damaged", "wreck", "holding", "done"]
 const CAMERAS := ["mission_gate", "mission_bay", "mission_air", "mission_air_farm", "mission_lift", "mission_flag", "mission_flag_far",
-		"mission_asset", "entry_door", "exit_door", "tram_door", "tram_door_s1"]
+		"mission_asset", "entry_door", "exit_door", "entry_bay", "tram_door", "tram_door_s1"]
 const LOOP := 20.0               ## s per door cycle in the loop (the leaves start to move 8 s in, open 3 s, hold 6 s)
 
 var mw: MissionWorld
@@ -238,6 +239,12 @@ func view(cam: String) -> Dictionary:
 				var gd := node as MissionGateDoor
 				eye = Vector3(gd.icenter * 0.3 - 4.0, 7.0, 40.0)
 				target = Vector3(gd.icenter * 0.3, 5.0, -8.0)
+		"entry_bay":     # from inside the entry bay, near its back wall at a mech's eye, out through the door (the crew's view)
+			node = mw.door_nodes().get(MissionWorld.ENTRY_ID)
+			if node != null:
+				var gd := node as MissionGateDoor
+				eye = Vector3(gd.icenter * 0.4, 8.0, -(gd.bay_depth - 3.0))
+				target = Vector3(0.0, 6.0, 0.0)
 		"tram_door", "tram_door_s1":     # beside the track, 16 m out, the door and its tunnel
 			node = mw.door_nodes().get(MissionWorld.TRAM_IDS["s0" if cam == "tram_door" else "s1"])
 			if node != null:

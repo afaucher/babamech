@@ -26,10 +26,12 @@ extends Node
 ##     safe bubble) of the deck the crew's LEAD pilot is on (the deepest deck any standing crewmate is on; nobody
 ##     standing: the deck the pilot went down on), offset by crew seat and dropped onto clear floor (arrival_spot: a lift /
 ##     shaft arrival anchors on the nearest walk node clear of the well); on the entry deck (and in a district) the pilot's
-##     own crew spawn slot, the old respawn point. EVERY spot (objective or arrival) is a SAFE spot for the widest capsule,
+##     own crew spawn slot, the old respawn point. EVERY spot (objective or arrival) is a SAFE spot for the widest collider,
 ##     whatever chassis respawns (2026-11-26, seed 6: a Strider respawned on deck 1's lift platform and fell to deck 2):
-##     plan_safe (off lift platforms, floor openings, cuts, ramps; free on the fit mask; connected to the walk graph) and
-##     spot_problems == "" (the widest capsule clear of static collision, floor under its whole footprint).
+##     plan_safe (off lift platforms, floor openings, cuts, ramps, the tram's rails; free on the fit mask; connected to the
+##     walk graph) and
+##     spot_problems == "" (room for the widest shell to turn clear of static collision, floor under its walking capsule;
+##     DownedRules.widest_body, the Jolt + tight collider since 2026-11-30); crew seats seat_apart() apart.
 ##   BOTS (host): every bot's PlayerTarget gets auto_redeploy (it cannot hold a key) and revive_wait
 ##     (DownedRules.bot_wait_for: never while its own drone self-revives it, else 8 s when a standing crewmate can revive
 ##     it, else 2 s; MissionBot's BotAid.wait_s replaces it once the AI flies the bot). The local mech flown by MissionBot
@@ -52,13 +54,13 @@ const SEARCH := [Vector2.ZERO, Vector2(0, 8), Vector2(0, -8), Vector2(8, 0), Vec
 
 ## The small floor search around a spot near an objective (it must not slide back toward the zone).
 const NEAR_STEPS := [Vector2.ZERO, Vector2(0, 3), Vector2(0, -3), Vector2(3, 0), Vector2(-3, 0)]
-## Arrival respawn (arrival_spot): each crew seat's offset from the anchor (9 m apart: two Bulwarks side by side), the
-## rings searched round it and the bearings per ring; a lift / shaft anchor moves to a walk node this far from the well.
-const SEAT_OFFS := [Vector2(-4.5, 0), Vector2(4.5, 0), Vector2(-4.5, 9), Vector2(4.5, 9)]
+## Arrival respawn (arrival_spot): each crew seat's offset from the anchor is seat_offs() (a 2 x 2 grid seat_apart() m
+## on a side), the rings searched round it and the bearings per ring; a lift / shaft anchor moves to a walk node this far
+## from the well.
+const SEATS := 4
 const SPOT_RINGS := [4.0, 8.0, 12.0, 16.0, 20.0, 25.0, 30.0, 36.0, 42.0, 50.0, 60.0, 70.0]
 const SPOT_BEARINGS := 12
 const ANCHOR_CLEAR := 8.0
-const SEAT_APART := 2.0 * CityPlan.MECH_R_MAX + 1.0   ## m between two seats' arrival spots (two Bulwarks + 1 m)
 const SELF_HELP := "Your repair drone is reviving you"   ## the downed pilot's help line during a self-revive (R2.9)
 const SELF_LAUNCH_S := 0.5        ## s after a down the local pilot's own charged drone counts as launching (own_drone_ready)
 
@@ -74,6 +76,19 @@ var _seat_spots: Dictionary = {}  ## deck -> [arrival_spot per seat, in seat ord
 func net_fields() -> Dictionary:
 	return {"drive": Net.LOCAL, "beacons": Net.LOCAL, "placed": Net.LOCAL, "last_kind": Net.LOCAL, "_look": Net.LOCAL,
 		"_t": Net.LOCAL, "_seat_spots": Net.LOCAL}
+
+
+## m between two crew seats' respawn spots: two of the widest crew mech's half-width (CrewBody.widest_half_width: the
+## Bulwark's 5.02 m; every seat faces along the deck, so two abreast sweep 2 x it) + DownedRules.SEAT_GAP: 11.04 m (was
+## 2 x 3.6 + 1 = 8.2 m on the legacy capsule before the Jolt + tight collider). Seats in line (front + back, 8.86 m) fit too.
+static func seat_apart() -> float:
+	return 2.0 * CrewBody.widest_half_width() + DownedRules.SEAT_GAP
+
+
+## Each seat's offset from the arrival anchor (deck arc x, s): a 2 x 2 grid seat_apart() m on a side.
+static func seat_offs() -> Array[Vector2]:
+	var a := seat_apart()
+	return [Vector2(-a * 0.5, 0.0), Vector2(a * 0.5, 0.0), Vector2(-a * 0.5, a), Vector2(a * 0.5, a)]
 
 
 static func attach(td: MissionScene) -> DownedCrew:
@@ -372,13 +387,13 @@ func redeploy_transform(id: int, m: MechController) -> Transform3D:
 
 
 ## The respawn spot by deck k's arrival for crew seat `seat`: {xf, x, s} or {} when nothing near is safe. ANCHOR: the
-## arrival point (SectionEncounters.arrival(sec, k)). The seat's offset (SEAT_OFFS) on top, then rings of SPOT_BEARINGS bearings at
+## arrival point (SectionEncounters.arrival(sec, k)). The seat's offset (seat_offs) on top, then rings of SPOT_BEARINGS bearings at
 ## SPOT_RINGS m round it, nearest first, the first SAFE spot (_floor_near: plan_safe + spot_problems; a lift platform /
-## opening is never one) at least SEAT_APART from the lower seats' spots wins; for a lift / shaft arrival with nothing
+## opening is never one) at least seat_apart() from the lower seats' spots wins; for a lift / shaft arrival with nothing
 ## safe in reach, the same search from the nearest walk-graph node clear of the well by ANCHOR_CLEAR. Plan data + the built deck's static collision: the owner decides, every machine sees
 ## its teleport.
 func arrival_spot(k: int, seat: int, m: MechController) -> Dictionary:
-	var seat_n := posmod(seat, SEAT_OFFS.size())
+	var seat_n := posmod(seat, SEATS)
 	var cached: Array = _seat_spots.get(k, [])
 	if seat_n < cached.size():
 		return cached[seat_n]
@@ -390,19 +405,21 @@ func arrival_spot(k: int, seat: int, m: MechController) -> Dictionary:
 	for r: float in SPOT_RINGS:
 		for i in SPOT_BEARINGS:
 			steps.append(Vector2.from_angle(TAU * float(i) / float(SPOT_BEARINGS)) * r)
-	# Seats in order, each SEAT_APART from the seats before it (two pilots respawning together never share a spot).
+	# Seats in order, each seat_apart() from the seats before it (two pilots respawning together never share a spot).
+	var offs := seat_offs()
+	var apart := seat_apart()
 	while cached.size() <= seat_n:
 		var s := cached.size()
-		var start: Vector2 = anchor + SEAT_OFFS[s]
+		var start: Vector2 = anchor + offs[s]
 		var taken: Array = []
 		for c: Dictionary in cached:
 			if c.has("x"):
 				taken.append(Vector2(float(c["x"]), float(c["s"])))
-		var got := _floor_near(k, start.x, start.y, m, steps, taken)
+		var got := _floor_near(k, start.x, start.y, m, steps, taken, apart)
 		if got.is_empty() and well:
 			# nothing safe round the well within SPOT_RINGS: from the nearest walk node clear of it
-			var alt: Vector2 = _clear_node(k, anchor) + SEAT_OFFS[s]
-			got = _floor_near(k, alt.x, alt.y, m, steps, taken)
+			var alt: Vector2 = _clear_node(k, anchor) + offs[s]
+			got = _floor_near(k, alt.x, alt.y, m, steps, taken, apart)
 		if got.is_empty() and not taken.is_empty():
 			got = _floor_near(k, start.x, start.y, m, steps)   # crowded: a safe spot all the same
 		cached.append(got)
@@ -464,7 +481,7 @@ func near_objective(k: int, o: Dictionary, m: MechController) -> Dictionary:
 		for i in 8:
 			var ang := a0 + float((i + 1) / 2) * PI * 0.25 * (1.0 if i % 2 == 0 else -1.0)
 			var p := site + Vector2.from_angle(ang) * r
-			var sn := SiteFit.snap(dist, p, DownedRules.RESPAWN_SNAP_REACH, DownedRules.RESPAWN_CLEAR_R)
+			var sn := SiteFit.snap(dist, p, DownedRules.RESPAWN_SNAP_REACH, DownedRules.respawn_clear_r())
 			if not bool(sn.get("ok", false)):
 				continue
 			var q := Vector2(float(sn["x"]), float(sn["s"]))
@@ -532,21 +549,24 @@ func _slot_of(id: int) -> Transform3D:
 
 
 ## A SAFE floor spot near deck k's (x, s), trying `steps` offsets in order: a downward ray (static collision only: lift
-## platforms move) hits level floor, a mech's height above it is free, and is_safe_spot holds (the WIDEST capsule, for
-## every chassis: one rule, so the spot never depends on who respawns). {xf, x, s} facing along the deck, or {}.
-func _floor_near(k: int, x: float, s: float, m: MechController, steps: Array = SEARCH, taken: Array = []) -> Dictionary:
+## platforms move) hits level floor, the widest collider's height above it is free, and plan_safe + spot_problems hold
+## (the WIDEST chassis' collider, DownedRules.widest_body, for every chassis: one rule, so the spot never depends on who
+## respawns), at least part m from every 	aken spot. {xf, x, s} facing along the deck, or {}.
+func _floor_near(k: int, x: float, s: float, m: MechController, steps: Array = SEARCH, taken: Array = [],
+		apart: float = 0.0) -> Dictionary:
 	var st := drive.stack
 	if not m.is_inside_tree():
 		return {}
 	var space := m.get_world_3d().direct_space_state
 	var ring := st.deck_ring(k)
 	var fq := SiteFit.mask((st.decks[k] as CityDistrict).plan).query([], 0.6)
+	var top := DownedRules.widest_body().y
 	for off: Vector2 in steps:
 		var px := x + off.x
 		var ps := s + off.y
 		var near_taken := false
 		for tk: Vector2 in taken:
-			near_taken = near_taken or tk.distance_to(Vector2(px, ps)) < SEAT_APART
+			near_taken = near_taken or tk.distance_to(Vector2(px, ps)) < apart
 		if near_taken or not plan_safe(st, k, Vector2(px, ps), fq):
 			continue
 		var base := st.from_deck_arc(k, px, ps)
@@ -556,7 +576,7 @@ func _floor_near(k: int, x: float, s: float, m: MechController, steps: Array = S
 		if hit.is_empty() or (hit["normal"] as Vector3).dot(up) < 0.8:
 			continue
 		var p: Vector3 = (hit["position"] as Vector3) + up * 0.3
-		var q2 := PhysicsRayQueryParameters3D.create(p + up * 0.5, p + up * 8.0)
+		var q2 := PhysicsRayQueryParameters3D.create(p + up * 0.5, p + up * top)
 		if not BotFit._static_ray(space, q2).is_empty():
 			continue
 		if spot_problems(st, k, p, space) != "":
@@ -567,12 +587,13 @@ func _floor_near(k: int, x: float, s: float, m: MechController, steps: Array = S
 	return {}
 
 
-## The plan-data half of a safe spot at deck k's `p`: off every lift platform / floor opening / floor cut / ramp by the
-## widest capsule, free on the fit mask, and connected there to the deck's walk graph (`fq`: a FitMask query; not in a
-## sealed pocket a mech could never leave).
+## The plan-data half of a safe spot at deck k's `p`: off every lift platform / floor opening / floor cut / ramp / the
+## tram's rail lane by the widest collider's reach (DownedRules.widest_body: no part of any mech's shell over them), free
+## on the fit mask, and connected there to the deck's walk graph (`fq`: a FitMask query; not in a sealed pocket a mech
+## could never leave).
 static func plan_safe(st: CityStack, k: int, p: Vector2, fq: SiteFit.FitQuery) -> bool:
 	var plan: CityPlan = (st.decks[k] as CityDistrict).plan
-	var r := CityPlan.MECH_R_MAX
+	var r := DownedRules.widest_body().x
 	var sec := st.section
 	for ci in sec.connectors.size():
 		if (str(sec.connectors[ci]["kind"]) == "lift" or sec.is_hole(ci, k)) and sec.connector_rect(ci, k).grow(r).has_point(p):
@@ -585,24 +606,38 @@ static func plan_safe(st: CityStack, k: int, p: Vector2, fq: SiteFit.FitQuery) -
 		var s1 := maxf(float(rp["s_top"]), float(rp["s_foot"]))
 		if Rect2(float(rp["x0"]), s0, float(rp["x1"]) - float(rp["x0"]), s1 - s0).grow(r).has_point(p):
 			return false
+	if on_tram_track(sec, k, p, r):
+		return false
 	var c := fq.m.index_of(p)
 	if c < 0 or fq.m.free[c] == 0:
 		return false
 	return fq.reaches(p)
 
 
-## What is wrong with a respawn spot at world point `pos` for deck k ("" = a safe standing spot for the widest capsule):
-## "deck" (not on deck k), "lift" (a lift platform / well, + the capsule), "hole" (a connector's opening in deck k's
-## floor), "cut" (a floor cut + curb), "ramp" (a ramp's surface), "fit" (the fit mask: the widest capsule + margin
-## touches a building, column, wall or bay), "capsule" (the widest capsule hits static collision there), "edge" (no floor
-## under part of the capsule's footprint). Plan data + the built deck's static collision only.
+## Whether a disc of radius `r` at deck k's `p` reaches into the tram's rail lane (SectionPlan.lane_x("rail") on the deck
+## whose rail lane carries the track: lane_kind "rail"). A tram car is a moving body: it shoves a mech standing there
+## along the line (2026-11-30, seed 6 deck 0: a Wasp respawned on the rails was carried 200 m).
+static func on_tram_track(sec: SectionPlan, k: int, p: Vector2, r: float) -> bool:
+	if sec == null or sec.lane_kind(k, "rail") != "rail":
+		return false
+	var rail := sec.lane_x("rail")
+	return p.x + r > rail.x and p.x - r < rail.y
+
+
+## What is wrong with a respawn spot at world point `pos` for deck k ("" = a safe standing spot for the widest collider,
+## DownedRules.widest_body: reach r, top h, walking capsule radius c): "deck" (not on deck k), "lift" (a lift platform /
+## well, + r), "hole" (a connector's opening in deck k's floor, + r), "cut" (a floor cut + curb + r), "ramp" (a ramp's
+## surface + r), "tram" (the tram's rail lane + r: on_tram_track), "fit" (the fit mask: SiteFit.fit_r() touches a building, column, wall or bay), "capsule" (a
+## capsule of radius r and height h, the room the widest shell turns in, hits static collision there), "edge" (no floor
+## under part of the walking capsule's footprint, radius c). Plan data + the built deck's static collision only.
 static func spot_problems(st: CityStack, k: int, pos: Vector3, space: PhysicsDirectSpaceState3D) -> String:
 	var out := PackedStringArray()
 	var a := st.to_deck_arc(pos)
 	if int(a["deck"]) != k:
 		out.append("deck")
 	var p := Vector2(float(a["x"]), float(a["s"]))
-	var r := CityPlan.MECH_R_MAX
+	var wb := DownedRules.widest_body()
+	var r := wb.x
 	var sec := st.section
 	var plan: CityPlan = (st.decks[k] as CityDistrict).plan
 	for ci in sec.connectors.size():
@@ -619,6 +654,8 @@ static func spot_problems(st: CityStack, k: int, pos: Vector3, space: PhysicsDir
 		var s1 := maxf(float(rp["s_top"]), float(rp["s_foot"]))
 		if Rect2(float(rp["x0"]), s0, float(rp["x1"]) - float(rp["x0"]), s1 - s0).grow(r).has_point(p):
 			out.append("ramp")
+	if on_tram_track(sec, k, p, r):
+		out.append("tram")
 	var mask := SiteFit.mask(plan)
 	var c := mask.index_of(p)
 	if c < 0 or mask.free[c] == 0:
@@ -626,9 +663,10 @@ static func spot_problems(st: CityStack, k: int, pos: Vector3, space: PhysicsDir
 	var ring := st.deck_ring(k)
 	var h := ring.height(pos) - ring.height(st.from_deck_arc(k, p.x, p.y))
 	if space != null:
-		if not BotFit.clear_at(space, ring, p.x, p.y, r, 8.0, maxf(h, 0.0)):
+		if not BotFit.clear_at(space, ring, p.x, p.y, r, wb.y, maxf(h, 0.0)):
 			out.append("capsule")
-		for off: Vector2 in [Vector2.ZERO, Vector2(r, 0), Vector2(-r, 0), Vector2(0, r), Vector2(0, -r)]:
+		var c2 := wb.z
+		for off: Vector2 in [Vector2.ZERO, Vector2(c2, 0), Vector2(-c2, 0), Vector2(0, c2), Vector2(0, -c2)]:
 			var b := st.from_deck_arc(k, p.x + off.x, p.y + off.y)
 			var up := ring.up_at(b)
 			var q := PhysicsRayQueryParameters3D.create(b + up * 2.0, b - up * 1.5)

@@ -1,14 +1,14 @@
 extends TestCase
 ## SITE FIT (docs/design/city-ramps-and-stack.md "Mission world", the fit rule; SiteFit.snap_fit): every flag,
-## defend relay and hold zone of the default MissionPlan is reachable by the WIDEST mech, a disc of CityPlan.MECH_R_MAX +
-## SiteFit.FIT_MARGIN (4.1 m), from the deck's walk graph to within 0.9 x the objective's radius of the snapped site
+## defend relay and hold zone of the default MissionPlan is reachable by the WIDEST mech, a disc of CrewBody.widest_half_width() +
+## SiteFit.FIT_MARGIN (5.52 m for the shipped shells), from the deck's walk graph to within 0.9 x the objective's radius of the snapped site
 ## (the hold: into its zone, 1 m in). Checked with this test's OWN flood (not FitMask): a 1 m grid, every cell tested
 ## against bucketed obstacles (court_open's: tiers and solids lower than MECH_TOP and higher than a step, pillar cores,
 ## park column rings, floor cuts + curb, ramps + 0.5 m, the walls) plus every mission piece on the deck (its clear radius),
 ## seeded from the walk graph's NODES. Also: the old rule (SiteFit.snap, the same chain of avoids) is computed
 ## beside it; the sites it put out of reach are listed (they are the ones that moved), every other site is identical to
-## the old rule's, key for key. MECH_R_MAX covers every chassis in MechCatalog. Informational: per seed, how many facing
-## gaps between buildings of a downtown block are wider than a Strider needs (4.4 m) but narrower than 8.2 m.
+## the old rule's, key for key. CrewBody's half-width covers every chassis in MechCatalog. Informational: per seed, how many facing
+## gaps between buildings of a downtown block are wider than a Strider needs (4.4 m) but narrower than 2 x fit_r().
 
 const SEEDS := [1, 2, 3, 4, 5, 6, 7, 9]
 ## The cases the Mech session's note found (2026-11-24) with the old rule: printed when the old rule still misses them.
@@ -24,10 +24,12 @@ func setup() -> void:
 	timeout_sec = 600.0
 	var rmax := 0.0
 	for id: String in MechCatalog.CHASSIS:
-		var cr := float(MechCatalog.movement(id)["capsule_radius"])
-		rmax = maxf(rmax, cr)
-		check(CityPlan.MECH_R_MAX >= cr, "CityPlan.MECH_R_MAX %.2f covers chassis %s (capsule radius %.2f)" % [CityPlan.MECH_R_MAX, id, cr])
-	print("[SiteFit] widest chassis capsule %.2f m, MECH_R_MAX %.2f, fit disc %.2f m" % [rmax, CityPlan.MECH_R_MAX, SiteFit.fit_r()])
+		var b := MechCatalog.body_box(id)
+		var hw := maxf(-b.position.x, b.end.x)
+		rmax = maxf(rmax, hw)
+		check(CrewBody.widest_half_width() >= hw - 1e-6, "CrewBody.widest_half_width %.2f covers chassis %s (shell half-width %.2f)" % [CrewBody.widest_half_width(), id, hw])
+		check(CrewBody.widest_reach() >= MechCatalog.body_reach(id) - 1e-6, "CrewBody.widest_reach %.2f covers chassis %s (%.2f)" % [CrewBody.widest_reach(), id, MechCatalog.body_reach(id)])
+	print("[SiteFit] widest chassis half-width %.2f m, CrewBody %.2f, fit disc %.2f m" % [rmax, CrewBody.widest_half_width(), SiteFit.fit_r()])
 	var only := OS.get_environment("FIT_SEED")
 	var seeds: Array = [int(only)] if only.is_valid_int() else SEEDS
 	for s: int in seeds:
@@ -137,7 +139,7 @@ func _seed(seed_n: int) -> void:
 
 
 # --- REACH (SiteFit.reachable / reach_mask, Missions R2.29) -------------------------------------------------------------
-# On a stack with no mission: from SiteFit.arrival(plan) on every deck, the Bulwark disc (CityPlan.MECH_R_MAX) reaches the
+# On a stack with no mission: from SiteFit.arrival(plan) on every deck, the widest disc (CrewBody.widest_half_width) reaches the
 # walk-graph node nearest the arrival and most crossings; never the middle of a closed building gap (a footpath or a slit,
 # CityPlan._close_gaps); and it agrees with a PHYSICS flood: on a REACH_CELL grid, a cell is open when a cylinder of that
 # radius from a step over the floor to MECH_TOP + 0.6 touches no collider and a ray down finds the floor (not a hole or a
@@ -150,7 +152,7 @@ const REACH_AGREE_OPEN := 0.85   ## share of the cells either reaches where both
 
 
 ## REACH reuse (R2.29, 2026-11-28): at fit_r() the flood runs on the plan's own fit mask (SiteFit.mask) and reaches exactly
-## the cells a flood on a freshly built grid does; at MECH_R_MAX its seedless grid has the same free cells as a seeded one;
+## the cells a flood on a freshly built grid does; at CrewBody.widest_half_width its seedless grid has the same free cells as a seeded one;
 ## the flood (unrolled BFS) reaches exactly what a plain reference flood from the same start cell reaches.
 func _reuse_checks(plan: CityPlan, from: Vector2, rm: SiteFit.ReachMask, tag: String) -> void:
 	var reuse := SiteFit.reach_mask(plan, from, SiteFit.fit_r())
@@ -162,8 +164,8 @@ func _reuse_checks(plan: CityPlan, from: Vector2, rm: SiteFit.ReachMask, tag: St
 	frm.flood(plan, from)
 	check(frm.start == reuse.start and frm.reached == reuse.reached, "%s: the reused and fresh fit_r() masks agree" % tag)
 	var seeded := SiteFit.FitMask.new()
-	seeded.build(plan, CityPlan.MECH_R_MAX)
-	check(seeded.free == rm.m.free, "%s: the seedless MECH_R_MAX grid has the seeded grid's free cells" % tag)
+	seeded.build(plan, CrewBody.widest_half_width())
+	check(seeded.free == rm.m.free, "%s: the seedless widest-half-width grid has the seeded grid's free cells" % tag)
 	check(_ref_flood(rm.m, rm.start) == rm.reached, "%s: the flood matches a reference flood" % tag)
 
 
@@ -231,7 +233,7 @@ func _reach_seed(seed_n: int) -> void:
 			var c: Vector2 = (f["rect"] as Rect2).get_center()
 			check(not SiteFit.reachable(plan, from, c, CityPlan.MECH_R), "%s: footpath at (%.1f, %.1f) not reachable even for a Strider" % [tag, c.x, c.y])
 		# The physics flood.
-		var phys := _phys_flood(d, from, CityPlan.MECH_R_MAX)
+		var phys := _phys_flood(d, from, CrewBody.widest_half_width())
 		var nx := int(ceilf(plan.extent.size.x / REACH_CELL))
 		var agree := 0
 		var both := 0
@@ -451,7 +453,7 @@ func _reaches_zone(_p: CityPlan, f: Dictionary, z: Rect2) -> bool:
 # --- Information: narrow gaps in downtown blocks -------------------------------------------------------------------------
 
 ## Facing gaps (projections overlapping by >= 2 m) between low tiers of two different buildings in the same downtown block,
-## wider than 2 x MECH_R + 0 (4.4 m) and narrower than 2 x fit_r() (8.2 m). Printed, not checked.
+## wider than 2 x MECH_R + 0 (4.4 m) and narrower than 2 x fit_r(). Printed, not checked.
 func _gaps(seed_n: int, stack: CityStack) -> void:
 	var lo := 2.0 * CityPlan.MECH_R
 	var hi := 2.0 * SiteFit.fit_r()

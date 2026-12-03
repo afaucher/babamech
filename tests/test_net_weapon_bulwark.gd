@@ -149,7 +149,10 @@ func run_host() -> void:
 	var pt := td.combat.player_target
 	check(pt.hp.has("back_l"), "A's own mech has a back_l component")
 	var nh2 := hits.size()
-	var bl: Vector3 = m.global_transform * (PlayerTarget.hardpoint_spheres("bulwark")["back_l"]["center"] as Vector3)
+	# Aim at back_l's tight hit shape (MechFit, posed now) along a line from B's muzzle that no other part of A comes near:
+	# from ahead, the line to the old back_l sphere centre grazes the pilot skull's box (direct hits test the fit shapes).
+	var bl := _clear_aim(pt, "back_l", pb.mech.global_position + pb.mech.up() * 4.4)
+	print("[bulwark] B aims at A's back_l at %s (A's frame)" % (m.global_transform.affine_inverse() * bl))
 	command(b, "fire", {"target": bl, "idx": 9500})
 	await until(func() -> bool: return hits.slice(nh2).any(func(h: Dictionary) -> bool: return str(h["comp"]) == "back_l"), 5.0)
 	var on_bl := hits.slice(nh2).filter(func(h: Dictionary) -> bool: return str(h["id"]) == net.local_shooter and str(h["comp"]) == "back_l")
@@ -280,6 +283,27 @@ static func _lost(t: CombatTarget) -> float:
 	for k: String in t.max_hp:
 		s += float(t.max_hp[k]) - float(t.hp.get(k, 0.0))
 	return s
+
+
+## A point inside `pt`'s `comp` hit shape (posed now) that a shot from B's muzzle (`eye` + 3 m toward the point, as the
+## client's "fire" computes it) reaches with no other part within CLEAR_AIM m of the line: the shape's centre, else
+## the first of its surface points pulled 40 % in that is clear (the centre when none is).
+const CLEAR_AIM := 0.6
+static func _clear_aim(pt: PlayerTarget, comp: String, eye: Vector3) -> Vector3:
+	for p: Dictionary in pt.fit_world_shapes(true):
+		if str(p["comp"]) != comp:
+			continue
+		var s: Dictionary = p["shape"]
+		var c := MechFit.poly_center(s) if str(s["k"]) == "poly" else MechFit.shape_aabb(s).get_center()
+		var tries: Array[Vector3] = [c]
+		for q in MechFit.shape_surface(s, 120):
+			tries.append(c.lerp(q, 0.6))
+		for x in tries:
+			var o := eye + (x - eye).normalized() * 3.0
+			if str(pt.fit_hit(o, x, CLEAR_AIM, 1.0).get("component", "")) == comp:
+				return x
+		return c
+	return pt.global_position
 
 
 func _collect(p: int, key: String) -> Dictionary:

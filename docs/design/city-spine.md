@@ -94,7 +94,8 @@ One road door type, everywhere; two specials.
 
 | Door | Size (clear) | Where | Mission state |
 |---|---|---|---|
-| Road door | 12.8 x 9 m | every road that meets an end wall, the spine's main road included | shut (lockdown). Wave gates open from the far side as today |
+| Road door | 12.8 x 9 m (13.0 x 13 m since W1.6; 11.0 x 13 in a 12 m gate) | every road that meets an end wall, the spine's main road included | shut (lockdown). Wave gates open from the far side as today; crews may walk into their bays |
+| Cargo door (W1.6) | 13.0 x 13.0 m | the spine's entry and exit doors (role entry / exit) | the crew's way in and out; every chassis walks through, no ducking |
 | Entry / exit road door | same door | spine main road: entry on the top deck's s0 wall, exit on the lowest deck (as the portals today) | entry opens at release; exit opens when the hold completes |
 | Tram door | 3.8 x 4.6 m | tram deck only, both end walls, on the track | open; the train runs through it |
 | Air door | 12 x 6 m at 21 m | unchanged | unchanged |
@@ -292,29 +293,81 @@ apron (`CityDims.lift_aprons`, which `CityStreets` paints). `test_spine_markings
     over the entry bay's widened part, 21 m up: its floor plate (19.8 m) above all the bay's plates (19.7 m).
   - **Slots** (`MissionWorld.ENTRY_SLOTS`, `slot_layout`; frame X with the door centre 0 and + toward the tunnel, depth
     behind the door plane; the same on seeds 1-30): the slots line the bay's back wall and its free-side wall, the floor
-    between them and the door stays open. 1: (0, 11.6) straight out (as before). 2: (0.6, 18), (-15, 18). 3: (0.6, 22),
-    (-12, 22), (-21.6, 11.8). 4: (0.6, 24.4), (-9, 24.4), (-21, 21.4), (-21.6, 11.8). Each faces mid-door, at most
-    `SLOT_TURN` 30 deg off straight out (so the two by the free-side wall face the door's side, not through it).
-    Seat order: nearest the centre line first. A bay pushed the other way mirrors them; one they do not fit gets the grid.
-  - Not met: a 7.8 m gap between EVERY two idle mechs. Two slots with no way out between them stand closer (crew 4:
-    (0.6, 24.4) / (-9, 24.4) 9.6 m centre to centre, a 2.4 m gap; crew 3: 12.6 m / 5.4 m). A search found no 4-slot
-    layout in this bay, at most 25 m deep, with every pair 7.8 m apart and every way out open (best: every pair 7.7 m
-    apart but a 7.6 m gap at the door).
-  - Tests: `tests/test_bay_walkout.gd` (seeds 1-30, crews 1-4: static Bulwarks in all other slots; for each slot the
-    widest route on a 0.25 m grid of the bay floor for its capsule grown 0.3 m, Strider and Bulwark, then swept along the
-    floor in the physics world; the narrowest gap on any route is 9.25 m), `tests/test_bay_bots.gd` (a CrewBot / MissionBot
+    between them and the door stays open. Re-laid 2026-11-30 for Jolt + the tight shell (every size from `CrewBody`:
+    the widest shell `widest_box`, nose 4.72 / back 4.14 / half-width 5.02 for the shipped art; shells 0.5 m apart, 0.3 m
+    off the walls; every way out >= `slot_gap()` 10.64 m past idle shells): 1: (0, 11.12) straight out. 2: (1.1, 21.1),
+    (-15, 18). 3: (1.0, 22.4), (-12, 23.4), (-20, 13). 4: (1.4, 22.7), (-9.4, 24.3), (-20.4, 22.2), (-21.2, 11.6). Crews 2
+    and 3 face mid-door, at most `SLOT_TURN` 30 deg off straight out; crew 4 faces straight out (`ENTRY_TURN`: four turned
+    shells do not fit apart). Crew 4's seat 2 (the free side's back) is boxed in when seats 1 AND 3 both stay idle (2.0 m
+    of clearance past all three); it gets out past any one of them or past seats 0 + 1 / 0 + 3. Four widest shells with
+    four open ways out need a ~42 m wide bay (a search found one at X -36.8 .. 6.9). Seat order: nearest the centre line
+    first. A bay pushed the other way mirrors them; one they do not fit gets the grid. (Before: 2: (0.6, 18), (-15, 18).
+    3: (0.6, 22), (-12, 22), (-21.6, 11.8). 4: (0.6, 24.4), (-9, 24.4), (-21, 21.4), (-21.6, 11.8): for 3.6 m capsules;
+    with the shells they overlapped each other and the walls.)
+  - Not met (2026-11-30): crew 4's seat 2 past all three idle shells (above); the exit bay (22 x 20 m) holds four
+    widest shells apart (rows `bay_rows()` 11.12 / 20.58 m, columns `bay_columns()` 10.54 m) but the last to fill (front
+    +X) finds the door closed by the front -X shell, so a crew fills it back row first; a lift car (16 x 18.5 m at most)
+    holds one widest shell clear of the rest (two abreast need 21.2 m, two in line 19.5 m): `_car_slots` keeps every
+    shell inside the car, overlapping its neighbours.
+  - Tests: `tests/test_bay_walkout.gd` (seeds 1-30, crews 1-4: the widest shell at every slot fits and keeps 0.5 m off
+    the others; idle shells in the other slots; for each slot the widest route on a 0.25 m grid of the bay floor for a disc
+    of each chassis' half-width + 0.3 m, then each chassis' real collider (capsule + shell boxes) walked along it, turned
+    3 m ahead, past idle Striders, Bulwarks and Wasps in turn; the narrowest gap on any route is 10.70 m; the exit bay's
+    shells, apart, filled back row first), `tests/test_bay_bots.gd` (a CrewBot / MissionBot
     Strider walks out from every slot of crews 1-4 past an idle Bulwark and static Bulwarks: 10 of 10 out in at most
     3.6 s of game time), `test_door_fit` (the entry span vs tunnel, other bays, air doors; the slots fit, <= 25 m, facing),
     `test_mission_world` (bay size, `bay_contains` in the corners / past both walls / other decks), `test_map_sealed`.
     Shots: `city-spine/entry_bay_top.png` (straight down, roof hidden: the four slots and their facings),
     `entry_bay_inside.png` (`tests/test_visual_entry_bay.gd`), `door_entry_open.png`.
+- **Cargo door (W1.6 / W1.6a, 2026-11-28; the user: "no ducking needed, we just need a large enough door for all the
+  mechs to walk in").** Every 9 m crew door was too low for every chassis (visible tops: Strider 11.81 m, Bulwark 10.29,
+  Wasp at its 3 m hover hold 11.34, 12.0 at 3.5 m; widths Bulwark 9.44 walking, 12.98 strafing with a 0.5 m margin, Wasp
+  9.56 across its fans: `tests/test_mech_envelope.gd`). The entry and exit road doors (role entry / exit) are now one
+  larger **cargo door, 13.0 m clear wide x 13.0 m clear high** (to the lintel's underside), and since crews also walk
+  into wave bays (MissionBays holds a door open while a crew mech is in its doorway or bay) **every road door** is the
+  same: 13 m high, 13.0 m clear in a 14 m gate (the spine's role-none door, arterial cross lines), 11.0 m in a 12 m
+  perimeter gate (the agreed floor: a walking Bulwark 9.44 m + 0.78 m a side):
+  - The height is the plan's gate `h` (SectionPlan, Missions: `CARGO_DOOR_W` 14 x `CARGO_DOOR_H` 13 for role entry /
+    exit, `ROAD_DOOR_H` 13 for every other blast_door gate). Nothing in the world copies it: `CityWalls.section_gates`
+    passes the plan's `h` for every gate, `MissionGateDoor.build` / `road_config(h)`, the wall cut
+    (`MissionWorld._cut_wall`), the over-gate sign (`CitySigns._over_gate`, its clearance scaled with the frame), the farm
+    walls round a gate all read it.
+  - Width: the gate in the wall keeps the plan's width; every road door's jambs' reveal goes 0.6 -> 0.5 m
+    (`CityWalls.reveal`: `CARGO_REVEAL` for kind blast_door / collapsed, `clear_half`), so 13.0 m clear in a 14 m gate
+    (the open leaves' inner edge already stood at +-6.5). An air door keeps its 0.6 m (`REVEAL`).
+  - Look: the same door 1.44 times taller (`road_config`: `sc` = h / 9 scales jambs, buttress feet, lintel, leaves' ribs
+    and hazard band, lamps, beacons; the throat, leaves, siren, wall cut and sealed bars follow the height). Its depth
+    into the street stays `FRAME_OUT` 2 m (the street and the walk-out geometry keep theirs); the beacons stand on the
+    lintel's middle. Lintel collider: the same flat box, its underside on the drawn underside.
+  - Entry bay tunnel side: the tram tunnel had pushed the bay's tunnel-side wall to frame X 5.2, 1.3 m inside the jamb
+    line (11.6 m clear from the bay, off centre), and its collider stood 1 m proud of the drawn step (an invisible lip in
+    the throat). Now the wall stands on the tunnel's own side plate (`MissionWorld._cargo_tunnel_side`: frame X +6.9,
+    beyond the jamb line 6.5; the bay's plate and the tunnel's are the same box), and a side wall inside the throat's line
+    and its closing block start exactly on the drawn step at the wall's back face (`MissionGateDoor._build_collision`,
+    `MissionWorld._door_walls`; every door). Entry bay X -26.8 .. +6.9 (33.7 m wide); the slots (`ENTRY_SLOTS`) are
+    unchanged (1.7 m more room by the tunnel). Every road door's bay gets the same tunnel rule (the exit door, the
+    spine's role-none door beside the s1 tram door); the bays' roof (18 m, 16.9 m clear over the risen floor) and depth
+    were enough.
+  - Measured as built (`tests/test_crew_door_clearance.gd`, seeds 1, 7, 22, 72245, every deck, 86 openings: a door built
+    in every blast_door gate, arc-end and side-wall, and a car on every lift pillar; collision rays and the drawn
+    triangles): cargo door 13.00 x 12.99 m (collision) / 13.00 x 12.96 m (drawn); wave doors in 14 m gates 13.00 x 12.96 m;
+    lift doorway 11.50 x 12.97 m (the deck's facets take up to 4 cm off a flat frame's 13 m). No 12 m gate stands on
+    those seeds (the rule and the 11.0 m floor are asserted wherever one does, also in `test_door_fit`).
+  - Checkpoints (`LifeBarriers`): ground dressing only, no collision, nothing overhead (arms 1 m, booths 2.3 m): no
+    clearance limit on a crew lane (a mech's legs pass through an arm: a look matter).
+  - Shots (lab `--city site=stack,seed=72245,deck=0,mission=doors,mission_phase=open,camera=<entry_door|exit_door|entry_bay|mission_lift>`):
+    `city-spine/cargo_before_{entry,exit,bay,lift}.png` and `cargo_after_{entry,exit,bay,lift}.png`.
+  - Not changed (known follow-ups): bridges over ramps (9.5 m clear), the bays' inner back blast doors (drawn only, 12 m),
+    tram doors (3.8 x 4.6 m, not a crew route); downtown arcade galleries (9.75 m clear, 8 m between columns) and roofs
+    under the ceiling (12 m clearance) are under 13 m but no door.
 - Shots: `city-spine/door_entry_shut.png`, `door_entry_opening.png`, `door_entry_open.png`, `door_exit_shut.png`,
   `door_tram_open.png`, `door_tram_shut.png` (lab `--city site=stack,seed=1,deck=0,mission=doors,mission_phase=<shut|open>,camera=<entry_door|exit_door|tram_door>`).
 
 ## As built: lift cars (2026-11-27, R2.22)
 - Every freight lift door (critical lifts beside the spine and the express lift) opens on a real car in a mission: 16 m wide x
-  18.5 m deep x 10 m high inside (usable 14 x 16 x 9.6 m), a hollow in the pillar core (cores are 25.1-25.7 x 28 m on
-  every lift of seeds 1..200). Doorway 10 x 9 m. Without a mission the core stays solid with its doors baked shut.
+  18.5 m deep x 14 m high inside (usable 14 x 16 x 13.6 m), a hollow in the pillar core (cores are 25.1-25.7 x 28 m on
+  every lift of seeds 1..200). Doorway 11.5 x 13 m (W1.6, 2026-11-28; was 10 x 9 m, too low for every chassis and 0.35 m
+  narrow for a walking Bulwark). Without a mission the core stays solid with its doors baked shut.
 - No countdown lamps or green "go" row any more (the station is a real place): a plain call panel on the jamb; the doors'
   motion is the tell.
 - Details, API and tests: `city-ramps-and-stack.md` §9 "Lift cars". Shots: `city-spine/lift_shut.png`, `lift_open.png`

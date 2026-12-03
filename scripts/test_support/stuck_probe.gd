@@ -6,7 +6,9 @@ extends RefCounted
 ## into a target (a corner) for APPROACH steps (the bot's way in), stopped, and from where it rests driven DRIVE steps each
 ## way along the given arc directions and back toward its start. Progress of at least MOVED m along a way counts as free;
 ## a spot is CORNERED when the mech is free fewer than FREE_MIN ways (a corner blocks at most 2 of 4 axis ways; a dead-end
-## nook blocks 3), and PINNED when, cornered, it cannot even walk back toward where it came from.
+## nook blocks 3), and PINNED when, cornered, no way takes it ESCAPE m and it cannot walk back toward where it came from
+## (when it never left its start: its ways alone). With whole_body the mech's whole collider (capsule + shell) has to fit
+## at a start (fits()).
 ##
 ## Arc coordinates are the deck's (RingFrame.world_to_arc: x along the axis, s along the floor, h up from the floor).
 ## corners(shape) lists the vertical convex corners of a box or convex collision shape in those coordinates (what the
@@ -19,11 +21,13 @@ const DRIVE := 30            ## steps driven each way from the resting point
 const LAND := 240            ## steps at most waiting for a mech that walked off an edge to land
 const MOVED := 0.5           ## m along a way that counts as progress
 const FREE_MIN := 2          ## ways a mech must be free in (of 4)
+const ESCAPE := 1.5          ## m along one way that gets a cornered mech out of the nook (not pinned)
 const TOP_REACH := 2.5       ## m: a convex shape's corner counts the points this close as its top (corners())
 
 var mech: MechController
 var rk: RingFrame
-
+## fits() / stand() test the whole collider (capsule + shell), not just the walking capsule (the collision survey).
+var whole_body := false
 
 func _init(m: MechController, ring_frame: RingFrame) -> void:
 	mech = m
@@ -51,16 +55,26 @@ func stand(x: float, s: float, from_h: float) -> Vector3:
 	return p
 
 
-## True when the mech's capsule standing at world point p touches nothing.
+## True when the mech standing at world point p touches nothing: its walking capsule, and with whole_body every shell
+## box as posed now too (MechController: the collider is the capsule plus the shell; a start where only the capsule
+## fits, under an arcade's 9.75 m gallery, is no place a mech can stand: Jolt pushes the body down out of the overhead,
+## into the floor).
 func fits(p: Vector3) -> bool:
-	var cs := mech.get_node("Shape") as CollisionShape3D
-	var sq := PhysicsShapeQueryParameters3D.new()
-	sq.shape = cs.shape
 	var u := rk.up_at(p)
 	var fwd := rk.tangent_at(p)
-	sq.transform = Transform3D(Basis(fwd.cross(u), u, -fwd), p + u * cs.position.y)
-	sq.exclude = [mech.get_rid()]
-	return mech.get_world_3d().direct_space_state.intersect_shape(sq, 1).is_empty()
+	var at := Transform3D(Basis(fwd.cross(u), u, -fwd), p)
+	var space := mech.get_world_3d().direct_space_state
+	for c in mech.get_children():
+		var cs := c as CollisionShape3D
+		if cs == null or cs.disabled or cs.shape == null or (not whole_body and cs.name != &"Shape"):
+			continue
+		var sq := PhysicsShapeQueryParameters3D.new()
+		sq.shape = cs.shape
+		sq.transform = at * cs.transform
+		sq.exclude = [mech.get_rid()]
+		if not space.intersect_shape(sq, 1).is_empty():
+			return false
+	return true
 
 
 ## Walk from `start` (world, from stand()) toward arc point `target` (x, s), rest, then drive along each of `ways` (arc
@@ -121,8 +135,15 @@ func probe(start: Vector3, target: Vector2, ways: Array) -> Dictionary:
 			free += 1
 	# Cornered: free fewer than FREE_MIN of `ways` (also a dead-end nook). Pinned: cornered AND it cannot even go back the
 	# way it came (or it never moved off the start).
+	# Cornered, it is still not pinned when one way takes it ESCAPE m or more (out of the nook: the shell is wide and not
+	# round, so turning round on the spot to walk back can snap it into what it rests against; it leaves the free way). A
+	# mech that never left its start (it could not get into what it was walking at: a gap its body never fit) is judged
+	# by its ways alone.
+	var best := 0.0
+	for wi in ways.size():
+		best = maxf(best, float(moves.get(wi, 0.0)))
 	var cornered := free < FREE_MIN
-	var pinned := cornered and (back.length() <= 0.3 or back_prog <= MOVED)
+	var pinned := cornered and best < ESCAPE and (back.length() <= 0.3 or back_prog <= MOVED)
 	return {"rest": rest, "rest_arc": ra, "moves": moves, "free": free, "cornered": cornered, "pinned": pinned,
 			"fell": false}
 

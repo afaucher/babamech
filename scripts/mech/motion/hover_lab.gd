@@ -38,7 +38,7 @@ const PARAMS := [
 	{"id": "climb", "label": "Climb rate (m/s)", "min": 2.0, "max": 25.0, "value": 9.0},
 	{"id": "climb_accel", "label": "Climb accel (m/s^2)", "min": 4.0, "max": 60.0, "value": 18.0},
 	{"id": "hold", "label": "Lowest hold height (m)", "min": 1.0, "max": 15.0, "value": 3.0},
-	{"id": "ahead", "label": "Look-ahead (s)", "min": 0.0, "max": 3.0, "value": 1.2},
+	{"id": "ahead", "label": "Look-ahead (s)", "min": 0.0, "max": 3.0, "value": 1.6},
 	{"id": "walk_heat", "label": "Move heat at cruise (/s)", "min": 0.0, "max": 20.0, "value": 2.5},
 	{"id": "run_heat", "label": "Boost / climb heat (/s)", "min": 0.0, "max": 40.0, "value": 9.0},
 	{"id": "cooling", "label": "Cooling (/s)", "min": 1.0, "max": 30.0, "value": 9.0},

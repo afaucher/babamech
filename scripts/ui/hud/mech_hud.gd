@@ -260,14 +260,20 @@ func heat() -> Dictionary:
 	return {"heat": 0.0, "cap": 100.0, "fraction": 0.0, "shutdown": false}
 
 
-## The mech's state line: "" | THRUST | EMERGENCY BURN | SHUTDOWN | REBOOTING; a hover chassis: LANDED on its legs.
+## The mech's state line: "" | THRUST | EMERGENCY BURN | SHUTDOWN | REBOOTING. A hover chassis: SHUTDOWN / REBOOTING
+## first as on walkers, nothing while downed (a downed walker's thrusters idle too; the mission HUD shows DOWN), LANDED on
+## its legs, flying HOVER, or CLIMB / DESCEND with climb input (its counterpart of the walker's THRUST).
 func mech_state() -> String:
 	if demo or mech == null:
-		return "THRUST" if demo else ""
+		return ("HOVER" if demo_chassis == "wasp" else "THRUST") if demo else ""
 	if mech.shutdown:
 		return "REBOOTING" if mech.is_rebooting() else "SHUTDOWN"
 	if mech.hover_mode:
-		return "LANDED" if mech.grounded() else ""
+		if mech.downed:
+			return ""
+		if mech.grounded():
+			return "LANDED"
+		return "CLIMB" if mech.climb_input > 0.0 else ("DESCEND" if mech.climb_input < 0.0 else "HOVER")
 	if mech.emergency:
 		return "EMERGENCY BURN"
 	return "THRUST" if mech.thrusting else ""

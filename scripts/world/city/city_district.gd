@@ -66,6 +66,9 @@ var _ceil_geo: CityGeo
 var _strip_geo: CityGeo
 var _wall_geo: CityGeo
 var _wall_lights: CityGeo
+var _ceil_cols: Array = []              ## the ceiling's hanging parts as solids (CityStreets.ceiling_range cols), for _col_ceiling
+var _ceil_boxes: Array = []             ## and the boxes made of them (_ceiling_boxes), in CEILING_SHAPE_CHUNKS chunks
+var _ceil_faces := {}                   ## their triangles by CEIL_MESH_S bucket of arc -> [Vector3, ...]
 
 
 func build(params: Dictionary = {}, given: CitySite = null) -> void:
@@ -199,6 +202,8 @@ func _c_plan() -> void:
 	_queue.append(["strips mesh", _c_strips_mesh])
 	_queue.append(["backdrop", _c_backdrop])
 	_queue.append(["shapes floor", _col_floor])
+	for j in CEILING_SHAPE_CHUNKS:
+		_queue.append(["shapes ceiling %d/%d" % [j + 1, CEILING_SHAPE_CHUNKS], _col_ceiling.bind(j)])
 	_queue.append(["shapes walls", _col_walls])
 	_queue.append(["shapes ramps", _col_ramps])
 	n = maxi(ceili(float(nb) / SHAPE_BUILDINGS_PER_CHUNK), 1)
@@ -348,7 +353,8 @@ func _c_ceiling(a: int, b: int) -> void:
 		_ceil_geo = CityGeo.new(ring)
 		_strip_geo = CityGeo.new(ring)
 		strip_x = PackedFloat32Array()
-	strip_x.append_array(CityStreets.ceiling_range(_ceil_geo, _strip_geo, _area, plan, _look, a, b))
+		_ceil_cols = []
+	strip_x.append_array(CityStreets.ceiling_range(_ceil_geo, _strip_geo, _area, plan, _look, a, b, _ceil_cols))
 
 
 func _c_ceiling_mesh() -> void:
@@ -515,14 +521,24 @@ func _col_floor() -> void:
 	var ceiling := plan.p("ceiling")
 	var holes := _holes
 	_col_kind = "deck"
-	# Deck and ceiling: one slab per facet, the deck left open over the floor holes.
+	# Deck and ceiling: one slab per facet, the deck left open over the floor holes. The deck is as thick as the slab that
+	# is drawn (CitySite.slab: the floor holes' cut faces and the soffits under the floor round them go that deep), so it
+	# is also the deck below's ceiling where that deck's own ceiling is cut back to whole panels round an opening, and the
+	# solid in the sides of a hole all the way down (W1.5: a camera rose into the slab there, up to 7 m past the soffit).
+	var thick := maxf(plan.site.slab, 1.0)
 	var br := CityGeo.breaks(e.position.y, e.end.y)
 	for k in br.size() - 1:
 		var mid := (br[k] + br[k + 1]) * 0.5
 		var length := geo.g_point(0.0, br[k]).distance_to(geo.g_point(0.0, br[k + 1]))
+		# Neighbouring facets' boxes splay apart going down (one facet's angle per metre of depth): longer by that much at the
+		# slab's bottom, or a sliver of a gap opens there at every facet break (1.5 cm at 7.5 m down; a ray slipped through).
+		var splay := thick * (br[k + 1] - br[k]) / ring.radius
 		for q in CityGeo.cut(Rect2(e.position.x, br[k], e.size.x, br[k + 1] - br[k]), holes):
 			var piece := length * q.size.y / (br[k + 1] - br[k])
-			_shape(body, geo.frame(q.get_center().x, q.get_center().y, 0.0), Vector3(0, -0.5, 0), Vector3(q.size.x, 1.0, piece + SEAM))
+			var lo := splay * 0.5 if q.position.y <= br[k] + 1e-4 else 0.0      # only where it meets the next facet, not a hole
+			var hi := splay * 0.5 if q.end.y >= br[k + 1] - 1e-4 else 0.0
+			_shape(body, geo.frame(q.get_center().x, q.get_center().y, 0.0), Vector3(0, -thick * 0.5, (hi - lo) * 0.5),
+					Vector3(q.size.x, thick, piece + SEAM + lo + hi))
 			count += 1
 		# The ceiling, left open where the deck above has a hole.
 		var spans := [[e.position.x, e.end.x]]
@@ -544,6 +560,171 @@ func _col_floor() -> void:
 				count += 1
 		_col_kind = "deck"
 	_shapes += count
+
+
+## The ceiling's hanging parts as solids (W1.5, docs/design/collision-survey.md "Ceiling cover"): every girder, duct and
+## hatch as the box it is drawn as; the ribs across, straight along x, as one box per run between openings; each light
+## strip with the rib it hangs from as boxes of at most STRIP_PIECE along its run (level at the piece's middle: the ends
+## sit up to ~5 cm below the faceted strip, never above it); an opening's rim beam in facet pieces. So a camera stopped
+## by the collision is never inside or above anything drawn under the ceiling.
+## The boxes go into a few trimeshes (ConcavePolygonShape3D, both faces solid), one per CEIL_MESH_S of arc: ~2500 box
+## shapes a deck made every physics query in the space ~60 % dearer (measured: a ray + a sphere query 11.8 -> 18.7 us at
+## street level), a dozen trimeshes cost nothing measurable. Every part is a closed box, so nothing is thin.
+const STRIP_PIECE := 12.2
+const CEILING_SHAPE_CHUNKS := 4         ## chunks the ceiling's solids are made in (~2500 boxes a deck)
+const CEIL_MESH_S := 48.0               ## arc length of ceiling covered by one trimesh
+func _col_ceiling(part: int) -> void:
+	if part == 0:
+		ceil_open_over_ramps = 0
+		_ceil_boxes = _ceiling_boxes()
+		_ceil_cols = []
+		_ceil_faces = {}
+	var n := _ceil_boxes.size()
+	for i in range(n * part / CEILING_SHAPE_CHUNKS, n * (part + 1) / CEILING_SHAPE_CHUNKS):
+		var b: Array = _ceil_boxes[i]
+		_ceil_box(b[0], b[1], b[2], b[3], str(b[0]["k"]) in ["rib", "strip"])
+	if part < CEILING_SHAPE_CHUNKS - 1:
+		return
+	_col_kind = "ceiling_parts"
+	var keys := _ceil_faces.keys()
+	keys.sort()
+	for key: int in keys:
+		var shape := ConcavePolygonShape3D.new()
+		shape.backface_collision = true
+		shape.set_faces(PackedVector3Array(_ceil_faces[key]))
+		var cs := CollisionShape3D.new()
+		cs.shape = shape
+		cs.set_meta("col_kind", _col_kind)
+		_body.add_child(cs)
+	_shapes += keys.size()
+	_ceil_boxes = []
+	_ceil_faces = {}
+
+
+## The boxes _col_ceiling makes, as [part, s0, s1, seam]: parts within the ceiling slab's reach (an open district's
+## ceiling runs on over its backdrop), the ribs merged into runs, the strips merged and cut into STRIP_PIECE pieces, the
+## rim beams cut at the facets.
+func _ceiling_boxes() -> Array:
+	var out := []
+	var ribs := {}       ## "s0|y0" -> [[x0, x1], ...]
+	var strip := {}      ## x0 -> [[s0, s1], ...]
+	var any := {}        ## first entry of each group: its numbers
+	var e := plan.extent.grow(14.0)
+	for c: Dictionary in _ceil_cols:
+		if not e.intersects(Rect2(float(c["x0"]), float(c["s0"]), float(c["x1"]) - float(c["x0"]), float(c["s1"]) - float(c["s0"]))):
+			continue
+		var kind := str(c["k"])
+		match kind:
+			"rib":      # cut clear of a low ramp piece by piece, before the pieces are merged
+				var key := "%.3f|%.3f" % [c["s0"], c["y0"]]
+				if not ribs.has(key):
+					ribs[key] = []
+					any["r" + key] = c
+				ribs[key].append_array(_clear_x(c, float(c["s0"]), float(c["s1"])))
+			"strip":
+				if over_ramp(float(c["x0"]), float(c["x1"]), float(c["s0"]), float(c["s1"]), float(c["y0"])):
+					ceil_open_over_ramps += 1      # (1.3 m wide: dropped)
+					continue
+				var key := "%.3f" % c["x0"]
+				if not strip.has(key):
+					strip[key] = []
+					any["s" + key] = c
+				strip[key].append([float(c["s0"]), float(c["s1"])])
+			"rim":
+				var br := CityGeo.breaks(float(c["s0"]), float(c["s1"]))
+				for k in br.size() - 1:
+					out.append([c, br[k], br[k + 1], SEAM])
+			_:
+				out.append([c, float(c["s0"]), float(c["s1"]), 0.0])
+	for key: String in ribs:
+		for run: Array in _runs(ribs[key]):
+			var c: Dictionary = (any["r" + key] as Dictionary).duplicate()
+			c["x0"] = run[0]
+			c["x1"] = run[1]
+			out.append([c, float(c["s0"]), float(c["s1"]), 0.0])
+	for key: String in strip:
+		var c: Dictionary = any["s" + key]
+		for run: Array in _runs(strip[key]):
+			var n := maxi(ceili((float(run[1]) - float(run[0])) / STRIP_PIECE - 0.001), 1)
+			var step := (float(run[1]) - float(run[0])) / float(n)
+			for i in n:
+				out.append([c, float(run[0]) + step * float(i), float(run[0]) + step * float(i + 1), SEAM])
+	return out
+
+## Spans [[a, b], ...] merged where they touch or overlap (sorted).
+static func _runs(spans: Array) -> Array:
+	spans.sort_custom(func(p: Array, q: Array) -> bool: return float(p[0]) < float(q[0]))
+	var out := []
+	for sp: Array in spans:
+		if not out.is_empty() and float(sp[0]) <= float(out[-1][1]) + 0.01:
+			out[-1][1] = maxf(float(out[-1][1]), float(sp[1]))
+		else:
+			out.append([float(sp[0]), float(sp[1])])
+	return out
+
+
+## One box of ceiling part c (CityStreets.ceiling_range cols) from s0 to s1 along the arc, `seam` longer, into its
+## trimesh's faces (_ceil_faces); none over a ramp that passes under it with less than CityPlan.BRIDGE_CLEAR (0 then;
+## `checked`: a merged rib / strip, whose pieces were checked one by one). Returns the boxes added.
+func _ceil_box(c: Dictionary, s0: float, s1: float, seam: float, checked: bool = false) -> int:
+	var y0 := float(c["y0"])
+	var y1 := float(c["y1"])
+	var spans := [[float(c["x0"]), float(c["x1"])]] if checked else _clear_x(c, s0, s1)
+	for sp: Array in spans:
+		var x0 := float(sp[0])
+		var x1 := float(sp[1])
+		var xf := _cgeo.frame((x0 + x1) * 0.5, (s0 + s1) * 0.5, (y0 + y1) * 0.5)
+		var key := int(floorf((s0 + s1) * 0.5 / CEIL_MESH_S))
+		if not _ceil_faces.has(key):
+			_ceil_faces[key] = []      # (an Array: a packed array in a Dictionary is copied on every append)
+		_box_faces(_ceil_faces[key], xf, Vector3(x1 - x0, y1 - y0, s1 - s0 + seam) * 0.5)
+	return spans.size()
+
+
+## The 12 triangles of a box of half extents h in frame xf, appended to `out`.
+static func _box_faces(out: Array, xf: Transform3D, h: Vector3) -> void:
+	var p: Array[Vector3] = []
+	for k in 8:
+		p.append(xf * Vector3(h.x if k & 1 else -h.x, h.y if k & 2 else -h.y, h.z if k & 4 else -h.z))
+	for f: Array in [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]]:
+		out.append_array([p[f[0]], p[f[1]], p[f[2]], p[f[0]], p[f[2]], p[f[3]]])
+
+
+## Ceiling parts left without a solid over a ramp (last build) because a mech walking up or down the ramp would meet them
+## with less headroom than a bridge must leave. 0 since CityStreets leaves those parts out of the drawing too (ribs and
+## light strips where a ramp runs on under the ceiling past its opening, CityStreets.LOW_RAMP_PAD); kept as the guard
+## for any part drawn there later (W1.5).
+var ceil_open_over_ramps := 0
+
+
+## Whether a ramp part of this deck runs under [x0, x1] x [s0, s1] with its surface less than BRIDGE_CLEAR below y0.
+func over_ramp(x0: float, x1: float, s0: float, s1: float, y0: float) -> bool:
+	for r: Dictionary in plan.ramps:
+		if _low_ramp(r, x0, x1, s0, s1, y0):
+			return true
+	return false
+
+
+func _low_ramp(r: Dictionary, x0: float, x1: float, s0: float, s1: float, y0: float) -> bool:
+	return CityStreets.ramp_low(plan, r, x0, x1, s0, s1, y0)
+
+
+## Ceiling part c's x range over s0..s1 with every low ramp's width (over_ramp) cut out: [[x0, x1], ...]; each cut
+## counts in ceil_open_over_ramps.
+func _clear_x(c: Dictionary, s0: float, s1: float) -> Array:
+	var spans := [[float(c["x0"]), float(c["x1"])]]
+	for r: Dictionary in plan.ramps:
+		if not _low_ramp(r, float(c["x0"]), float(c["x1"]), s0, s1, float(c["y0"])):
+			continue
+		ceil_open_over_ramps += 1
+		var cut := []
+		for sp: Array in spans:
+			if float(r["x0"]) - float(sp[0]) > 0.05:
+				cut.append([float(sp[0]), minf(float(sp[1]), float(r["x0"]))])
+			if float(sp[1]) - float(r["x1"]) > 0.05:
+				cut.append([maxf(float(sp[0]), float(r["x1"])), float(sp[1])])
+		spans = cut
+	return spans
 
 
 func _col_walls() -> void:
@@ -670,16 +851,34 @@ func _col_buildings(a: int, b: int) -> void:
 			_col_kind = "core"
 			_shape(body, core_frame(i), Vector3(0, ceiling * 0.5, 0), Vector3(cs.x, ceiling + 2.0, cs.y))
 			count += 1
+			count += _capital_col(body, core_frame(i), cs * 0.5, ceiling)
+		# A downtown tower's capital (CityBuildings._dt_shaft), on each shaft tier.
+		for t: Dictionary in plan.buildings[i]["tiers"]:
+			if str(t.get("kind", "")) == "tower" and plan.buildings[i]["style"] == "tower":
+				var off: Vector2 = t["off"]
+				count += _capital_col(body, xf * Transform3D(Basis.IDENTITY, Vector3(off.x, 0.0, off.y)), (t["size"] as Vector2) * 0.5, ceiling)
 	if b >= plan.buildings.size():
 		for col: Dictionary in plan.columns:
-			var w := float(col["half"]) * 2.0
 			var cf := _frame_at(col["x"], col["s"])
+			var so := CityBuildings.column_solids(col, ceiling)     # trunk, branches, head: as drawn (W1.5)
 			_col_kind = "column"
-			_shape(body, cf, Vector3(0, ceiling * 0.5, 0), Vector3(w, ceiling + 2.0, w))
+			_convex(body, cf, so[0])
 			_col_kind = "column_ring"
 			_convex(body, cf, ring_points(col))      # the planted stone ring round its foot
-			count += 2
+			_col_kind = "column_head"
+			_convex(body, cf, so[1])
+			_convex(body, cf, so[2])
+			count += 4
 	_shapes += count
+
+
+## A capital's solids (CityBuildings.capital_solids: drop panel and flare) in frame xf; the shapes added.
+func _capital_col(body: StaticBody3D, xf: Transform3D, half: Vector2, ceiling: float) -> int:
+	var so := CityBuildings.capital_solids(half, ceiling)
+	_col_kind = "capital"
+	_shape(body, xf, so[0][0], so[0][1])
+	_convex(body, xf, so[1])
+	return 2
 
 
 ## A civic gable as a convex prism in its own frame (CityBuildings.gable_frame): the eaves rectangle and the ridge.

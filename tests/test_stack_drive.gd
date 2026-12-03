@@ -171,7 +171,7 @@ func _check_bay_slots(td: MissionScene) -> void:
 				check(pts[i].distance_to(pts[j]) >= 7.2, "%d mechs: slots %d and %d are >= 7.2 m apart (%.2f m)" % [n, i, j,
 					pts[i].distance_to(pts[j])])
 	var one := w.bay_contains(MissionWorld.ENTRY_ID, td.crew_spawn(0, 1).origin)
-	near(float(one["depth"]), MissionWorld.BAY_ROWS[0], 0.5, "a lone mech stands in the front row")
+	near(float(one["depth"]), MissionWorld.bay_rows()[0], 0.5, "a lone mech stands in the front row")
 	var fr: Transform3D = door["frame"]
 	near((fr.affine_inverse() * td.crew_spawn(0, 1).origin).x, 0.0, 1.0, "a lone mech stands on the door's centre line (slots sit as near it as the bay allows)")
 

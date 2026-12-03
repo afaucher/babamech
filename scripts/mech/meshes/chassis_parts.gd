@@ -28,7 +28,8 @@ extends RefCounted
 ##                fans and stand-only legs from the keys below instead of legs / toes / spur, and poses them with its
 ##                cosmetic hooks (set_fan_spin, set_fan_tilt, set_legs_pose, set_bank)
 ##   body_y       (hover) the body origin's height over the ground, model units (the standing legs put the soles on y 0)
-##   fans         (hover) {pivot, ring, rotor, rotor_at, tilt_max}: the right main fan's gimbal (body space) and parts
+##   fans         (hover) {pivot, ring, rotor, rotor_at, tilt_max, ring_broken, jam}: the right main fan's gimbal (body
+##                space) and parts; a destroyed fan's guard part and its jammed rotor (angle, knock) (MechModel.set_fans_broken)
 ##   hover_legs   (hover) the leg parts {socket, hip, thigh, knee, shin, ankle, foot, toe, spur}, the hip pin (body
 ##                space), segment lengths, the toes and spur on the foot
 ## Cosmetic data only (no gameplay state).
@@ -178,7 +179,8 @@ static func _wasp() -> Dictionary:
 	s["mount_hw"] = {"stub": ["wasp_stub_mount", WaspMeshes.STUB_REACH], "chin": ["wasp_chin_mount", WaspMeshes.CHIN_REACH]}
 	s["body_y"] = WaspMeshes.BODY_Y
 	s["fans"] = {"pivot": WaspMeshes.FAN_PIVOT, "ring": "wasp_fan_ring", "rotor": "wasp_rotor",
-		"rotor_at": Vector3(0, WaspMeshes.ROTOR_Y, 0), "tilt_max": WaspMeshes.FAN_TILT_MAX}
+		"rotor_at": Vector3(0, WaspMeshes.ROTOR_Y, 0), "tilt_max": WaspMeshes.FAN_TILT_MAX,
+		"ring_broken": "wasp_fan_ring_bent", "jam": WaspMeshes.FAN_JAM}
 	s["hover_legs"] = {"socket": "wasp_hip_socket", "hip": "wasp_hip_cap", "thigh": "wasp_thigh", "knee": "wasp_knee_cap",
 		"shin": "wasp_shin", "ankle": "wasp_ankle_cap", "foot": "wasp_foot", "toe": "wasp_toe", "spur": "wasp_spur",
 		"hip_at": WaspMeshes.HIP, "thigh_l": WaspMeshes.THIGH_L, "shin_l": WaspMeshes.SHIN_L, "foot_h": WaspMeshes.FOOT_H,

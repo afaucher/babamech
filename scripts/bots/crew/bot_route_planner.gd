@@ -675,6 +675,7 @@ func block_around(k: int, p: Vector2, radius: float) -> int:
 ## holds height over an atrium, far above any ground). Needs the stack built and its collision in the physics space
 ## (the mission bot calls it at attach). Returns {blocked: walk edges left out, glides, probes}.
 const FIT_BAD_MAX := 0.0
+const RAMP_BAD_MAX := 0.015    ## allows 1 grazed lip probe out of ~100 (1%); Bulwark hitting the 6.5 m mouth guards fails >= 2 probes
 func fit_body(space: PhysicsDirectSpaceState3D, r: float, h: float, thrust_ceiling: float) -> Dictionary:
 	var out := {"blocked": 0, "glides": 0, "probes": 0}
 	var done := {}
@@ -686,7 +687,7 @@ func fit_body(space: PhysicsDirectSpaceState3D, r: float, h: float, thrust_ceili
 				out["glides"] = int(out["glides"]) + 1
 			continue
 		if e["kind"] == "ramp" and stack != null:
-			# Down (or up) the ramp: the capsule on the ramp's surface, probed in the lower deck's frame.
+			# Down (or up) the ramp: the body probe on the ramp's surface, in the lower deck's frame.
 			var lo := maxi(int(e["from"]), int(e["to"]))
 			var hi := mini(int(e["from"]), int(e["to"]))
 			var pa: Vector2 = (e["pts"] as Array)[0]
@@ -695,7 +696,7 @@ func fit_body(space: PhysicsDirectSpaceState3D, r: float, h: float, thrust_ceili
 			var rf := BotFit.slope_fit(space, stack.deck_ring(lo), on_deck(lo, pa), on_deck(lo, pb), r, h,
 				drop if int(e["from"]) == hi else 0.0, 0.0 if int(e["from"]) == hi else drop)
 			out["probes"] = int(out["probes"]) + int(rf["probes"])
-			if float(rf["bad"]) > FIT_BAD_MAX:
+			if float(rf["bad"]) > RAMP_BAD_MAX:
 				unfit[eid] = true
 				out["ramps"] = int(out.get("ramps", 0)) + 1
 				out["ramp_first"] = rf["first"]

@@ -4,13 +4,14 @@ extends TestCase
 ## while gravity kept adding ~22 m/s every second (a bot run on seed 3 reached 5767 m/s), which would fling the mech or
 ## land it "hard" (leg damage) once free. Flat world (+Y up, gravity 22), a real mech (MechSpawn.make), every limit in
 ## physics frames:
-## (a) wedge: the capsule (r 2.2) between two 6 m blocks 2 m apart, feet 1 m above the floor, overlapping both faces,
-##     emergency burn off (a shut-down mech has none; before the fix: 22 m/s more every second): speed stays bounded, no hard_landing, it is nudged free (out on top) and can then walk;
+## (a) wedge: the capsule between two 6 m blocks, BITE into each (r 2.2: 2 m apart), feet 1 m above the floor, overlapping both faces,
+##     emergency burn off (a shut-down mech has none; before the fix: 22 m/s more every second): speed stays bounded, no
+##     hard_landing, it is nudged free (out on top) or, under Jolt, held at rest, and can then walk;
 ## (b) control: a 30 m free fall onto the floor still lands hard at the free-fall speed (sqrt(2 g h), ~36 m/s), and so
 ##     does the same fall grazing a wall it walks into;
 ## (c) a puppet placed in the same wedge is never simulated (stays put, velocity untouched).
 
-const GAP := 2.0
+const BITE := 1.2         ## m the capsule overlaps each block (the 2 m gap and the 2.2 m capsule before jolt+tight)
 const BLOCK_H := 6.0
 const FALL_H := 30.0
 
@@ -41,13 +42,15 @@ func setup() -> void:
 	var landings: Array = []
 	mech.hard_landing.connect(func(speed: float, sev: float) -> void: landings.append([speed, sev]))
 	await frames(2)
-	print("mech: capsule r %.2f, gravity %.1f, max_step_up %.2f" % [((mech.get_node("Shape") as CollisionShape3D).shape as CapsuleShape3D).radius,
-		mech.gravity, mech.max_step_up])
+	var r := ((mech.get_node("Shape") as CollisionShape3D).shape as CapsuleShape3D).radius
+	print("mech: capsule r %.2f, gravity %.1f, max_step_up %.2f" % [r, mech.gravity, mech.max_step_up])
+	# The gap follows the walking capsule (MechFit's since jolt+tight: Strider r 2.57) so it bites BITE into each block.
+	var gap := 2.0 * (r - BITE)
 
 	# (a) The wedge.
 	_slab(Vector3(0, -0.5, 0), Vector3(80, 1, 80))
-	_slab(Vector3(-GAP * 0.5 - 5.0, BLOCK_H * 0.5, 0), Vector3(10, BLOCK_H, 40))
-	_slab(Vector3(GAP * 0.5 + 5.0, BLOCK_H * 0.5, 0), Vector3(10, BLOCK_H, 40))
+	_slab(Vector3(-gap * 0.5 - 5.0, BLOCK_H * 0.5, 0), Vector3(10, BLOCK_H, 40))
+	_slab(Vector3(gap * 0.5 + 5.0, BLOCK_H * 0.5, 0), Vector3(10, BLOCK_H, 40))
 	await frames(2)
 	_reset(mech, Vector3(0, 1.0, 0))
 	mech.auto_burn = false   # as when shut down: the emergency burn would hide the runaway (it held it near 10 m/s)
@@ -64,7 +67,11 @@ func setup() -> void:
 		str(mech.global_position), mech.grounded(), str(landings)])
 	check(vmax < 10.0, "wedged: speed stays bounded (max %.2f m/s)" % vmax)
 	check(landings.is_empty(), "wedged: no hard_landing (%s)" % str(landings))
-	check(free_at >= 0 and free_at <= 240, "wedged: nudged free within 4 s (frame %d)" % free_at)
+	# Out on top within 4 s (the wedge nudge), or (Jolt, 2026-11-29) held at rest where it was put: Jolt reports a floor
+	# contact for a capsule embedded this deep in two faces (is_on_floor flickers), so the airborne wedge guard may not
+	# run, but nothing piles up (vmax ~0); either way it then walks out (below).
+	check((free_at >= 0 and free_at <= 240) or vmax < 1.0,
+		"wedged: nudged free within 4 s, or held at rest (frame %d, grounded %s, vmax %.2f)" % [free_at, mech.grounded(), vmax])
 	check(mech.velocity.length() < 10.0, "freed: no fling (%.2f m/s)" % mech.velocity.length())
 	# Then it walks: along the gap's line (+z), over the block tops.
 	var p0 := mech.global_position
@@ -105,7 +112,10 @@ func setup() -> void:
 		near(float(hit[0][0]), expect, 1.5, "landing speed is the free-fall speed")
 		near(float(hit[0][1]), 1.0, 1e-3, "and the worst severity")
 	# Grazing a wall it walks into all the way down: the wall must not eat the fall speed.
-	_slab(Vector3(3.5, FALL_H * 0.5, 0), Vector3(1, FALL_H + 4.0, 40))
+	# (the wall's face 0.8 m past the body's widest box, as it was past the 2.2 m capsule before the full-body collider,
+	# and its top over the whole body at the start: a body box over the top would land on it)
+	var wall_h := FALL_H + mech.body_top() + 4.0
+	_slab(Vector3(mech.body_half_width() + 1.3, wall_h * 0.5 - 2.0, 0), Vector3(1, wall_h, 40))
 	await frames(2)
 	hit = await _fall(mech, landings, Vector3(0, FALL_H, 0), Vector2(1, 0))
 	print("[fall] along a wall: %s" % str(hit))

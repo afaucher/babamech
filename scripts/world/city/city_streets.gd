@@ -1434,9 +1434,13 @@ static func furniture(geo: CityGeo, plan: CityPlan, items: Array) -> void:
 
 ## String lights over every pedestrian street (city-variety.md): slim posts just inside the strip's edges, zig-zagging
 ## from side to side every STRING_PITCH, with a sagging wire between their tops (into `geo`) and bulbs along it (into
-## `bulbs`, which takes the emissive farm-light material: no Light3D). Fixed looks, no collision.
+## `bulbs`, which takes the emissive farm-light material: no Light3D). Fixed looks, no collision. The wires cross the
+## street a mech walks: their lowest point (a bulb's bottom, STRING_LOW under the posts' tops) stays over the crew
+## clearance with 0.5 m to spare over a 0.2 m curb (posts 6.2 m until 2026-11-29: the wires hung at 5 m).
 const STRING_PITCH := 10.0
-const STRING_H := 6.2
+const STRING_SAG := 1.1
+const STRING_LOW := 0.1 + STRING_SAG + 0.22        ## post top -> the lowest bulb's bottom
+const STRING_H := CityPlan.CREW_CLEAR + 0.7 + STRING_LOW
 static func string_lights(geo: CityGeo, bulbs: CityGeo, plan: CityPlan) -> void:
 	var keys := plan.forms.keys()
 	keys.sort()
@@ -1465,7 +1469,7 @@ static func string_lights(geo: CityGeo, bulbs: CityGeo, plan: CityPlan) -> void:
 			for st in range(1, steps + 1):
 				var t := float(st) / float(steps)
 				var q := tops[i].lerp(tops[i + 1], t)
-				var sag := 1.1 * 4.0 * t * (1.0 - t)
+				var sag := STRING_SAG * 4.0 * t * (1.0 - t)
 				var cur := geo.g_point(q.x, q.y, q.z - sag)
 				var d := cur - prev
 				if d.length() > 0.01:
@@ -1558,7 +1562,13 @@ static func ceiling_steps(area: Rect2) -> int:
 ## Steps [from, to) of ceiling() (CityDistrict's incremental build): calling it over consecutive ranges into the same
 ## geos with the same rng gives exactly one ceiling() call's triangles, order and rng draws. Returns the strips' x
 ## positions of the bays in the range (concatenate them).
-static func ceiling_range(geo: CityGeo, strips: CityGeo, area: Rect2, plan: CityPlan, rng: RandomNumberGenerator, from: int, to: int) -> PackedFloat32Array:
+## `cols` (an Array, optional): every part that hangs below the ceiling's plane is also appended to it as a solid for the
+## collision (W1.5 "Ceiling cover", docs/design/collision-survey.md): {k: kind, x0, x1, s0, s1, y0, y1}, a box upright at
+## ((x0 + x1) / 2, (s0 + s1) / 2, (y0 + y1) / 2) of (x1 - x0, y1 - y0, s1 - s0), the drawn box's own numbers (kinds
+## girder, duct, rib, hatch; a strip as its facet piece with the rib it hangs from; an opening's rim beam as its four
+## sides, CityDistrict cuts the long ones into facet pieces). Drawing is unchanged either way.
+static func ceiling_range(geo: CityGeo, strips: CityGeo, area: Rect2, plan: CityPlan, rng: RandomNumberGenerator, from: int, to: int,
+		cols: Variant = null) -> PackedFloat32Array:
 	var height := plan.p("ceiling")
 	var x0 := floorf(area.position.x / CityDims.GIRDER_PITCH) * CityDims.GIRDER_PITCH
 	var x1 := ceilf(area.end.x / CityDims.GIRDER_PITCH) * CityDims.GIRDER_PITCH
@@ -1595,6 +1605,7 @@ static func ceiling_range(geo: CityGeo, strips: CityGeo, area: Rect2, plan: City
 						var cs := ps + CityDims.PANEL_S * 0.5
 						geo.g_rect(cx - 1.5, cx + 1.5, cs - 1.5, cs + 1.5, height - 0.04, CityPalette.c("metal_dark"), false)
 						geo.g_rect(cx - 1.2, cx + 1.2, cs - 1.2, cs + 1.2, height - 0.07, CityPalette.c("concrete_dark"), false)
+						_ceil_col(cols, "hatch", cx - 1.5, cx + 1.5, cs - 1.5, cs + 1.5, height - 0.07, height + CEIL_COL_UP)
 			# The light strip in this bay: one long line hung just below the ribs, in facet-long pieces.
 			var br := CityGeo.breaks(rs, rs + CityDims.RIB_PITCH)
 			geo.tag("ceil.strip_rib")
@@ -1613,9 +1624,12 @@ static func ceiling_range(geo: CityGeo, strips: CityGeo, area: Rect2, plan: City
 				var mid := (sa + sb) * 0.5
 				if _in_any(holes, mid_x, mid) or _in_any(pads, mid_x, mid):
 					continue
+				if _low_over_ramp(plan, mid_x - 0.65, mid_x + 0.65, sa, sb, height - 1.4):
+					continue      # a mech walking the ramp below would pass through it (W1.5: the box's ends cap the gap)
 				var length := (sb - sa) * 1.005
 				strips.box(geo.frame(mid_x, mid, height - 1.25), Vector3.ZERO, Vector3(1.3, 0.3, length), CityPalette.c("strip"))
 				geo.box(geo.frame(mid_x, mid, height - 0.55), Vector3.ZERO, Vector3(0.5, 1.1, length), rib)
+				_ceil_col(cols, "strip", mid_x - 0.65, mid_x + 0.65, sa, sb, height - 1.4, height + CEIL_COL_UP)
 			# Ribs across, one piece per girder bay so an opening can interrupt them.
 			geo.tag("ceil.rib")
 			for e in 2:
@@ -1629,7 +1643,21 @@ static func ceiling_range(geo: CityGeo, strips: CityGeo, area: Rect2, plan: City
 					ends -= CityGeo.PX
 				if _in_any(holes, gx - 0.5, rib_s):
 					ends -= CityGeo.NX
-				geo.box(geo.frame(mid_x, rib_s, height - 0.3), Vector3.ZERO, Vector3(CityDims.GIRDER_PITCH, 1.0, 1.2), rib, ends)
+				var cut := _low_ramp_x(plan, gx, gx + CityDims.GIRDER_PITCH, rib_s - 0.6, rib_s + 0.6, height - 0.8)
+				if cut.is_empty():
+					geo.box(geo.frame(mid_x, rib_s, height - 0.3), Vector3.ZERO, Vector3(CityDims.GIRDER_PITCH, 1.0, 1.2), rib, ends)
+					_ceil_col(cols, "rib", gx, gx + CityDims.GIRDER_PITCH, rib_s - 0.6, rib_s + 0.6, height - 0.8, height + 0.2)
+				else:
+					# Left out over a ramp a mech walking it would pass through (W1.5): the pieces either side, capped at the cut.
+					for sp: Array in _spans(gx, gx + CityDims.GIRDER_PITCH, cut):
+						var pe := ends
+						if float(sp[0]) > gx + 0.001:
+							pe |= CityGeo.NX
+						if float(sp[1]) < gx + CityDims.GIRDER_PITCH - 0.001:
+							pe |= CityGeo.PX
+						geo.box(geo.frame((float(sp[0]) + float(sp[1])) * 0.5, rib_s, height - 0.3), Vector3.ZERO,
+								Vector3(float(sp[1]) - float(sp[0]), 1.0, 1.2), rib, pe)
+						_ceil_col(cols, "rib", sp[0], sp[1], rib_s - 0.6, rib_s + 0.6, height - 0.8, height + 0.2)
 	for i in range(clampi(from - nx, 0, nx + 1), clampi(to - nx, 0, nx + 1)):
 		var gx := x0 + float(i) * CityDims.GIRDER_PITCH
 		for j in ns:
@@ -1639,15 +1667,80 @@ static func ceiling_range(geo: CityGeo, strips: CityGeo, area: Rect2, plan: City
 					continue
 				geo.tag("ceil.girder")
 				geo.box(geo.frame(gx, mid, height - 0.7), Vector3.ZERO, Vector3(1.5, 2.2, CityDims.RIB_PITCH * 0.505), rib)
+				var hl := CityDims.RIB_PITCH * 0.2525
+				_ceil_col(cols, "girder", gx - 0.75, gx + 0.75, mid - hl, mid + hl, height - 1.8, height + 0.4)
 				if i % 2 == 0 and not _in_any(pads, gx + 1.7, mid):      # service duct
 					geo.tag("ceil.duct")
 					geo.box(geo.frame(gx + 1.7, mid, height - 1.5), Vector3.ZERO, Vector3(1.1, 0.8, CityDims.RIB_PITCH * 0.505), CityPalette.c("metal"))
+					_ceil_col(cols, "duct", gx + 1.15, gx + 2.25, mid - hl, mid + hl, height - 1.9, height - 1.1)
 	if from <= 2 * nx + 1 and to > 2 * nx + 1:
 		geo.tag("ceil.opening")
 		strips.tag("rim_light")
 		for hole in holes:
 			_opening(geo, strips, hole, height, plan.site.slab)
+			# The rim beam (and the rim light under it) round the opening, from the light's face up into the slab.
+			var rm := CityDims.RIM
+			var lo := height - RIM_DROP - 0.03
+			_ceil_col(cols, "rim", hole.position.x - rm, hole.position.x, hole.position.y - rm, hole.end.y + rm, lo, height + CEIL_COL_UP)
+			_ceil_col(cols, "rim", hole.end.x, hole.end.x + rm, hole.position.y - rm, hole.end.y + rm, lo, height + CEIL_COL_UP)
+			_ceil_col(cols, "rim", hole.position.x, hole.end.x, hole.position.y - rm, hole.position.y, lo, height + CEIL_COL_UP)
+			_ceil_col(cols, "rim", hole.position.x, hole.end.x, hole.end.y, hole.end.y + rm, lo, height + CEIL_COL_UP)
 	return strip_x
+
+
+## Whether ramp part r (of this plan's deck) runs under [x0, x1] x [s0, s1] with its surface less than
+## CityPlan.BRIDGE_CLEAR below y0: a mech walking the ramp would pass through anything hanging down to y0 there.
+static func ramp_low(plan: CityPlan, r: Dictionary, x0: float, x1: float, s0: float, s1: float, y0: float) -> bool:
+	if x1 <= float(r["x0"]) or x0 >= float(r["x1"]):
+		return false
+	var span := ramp_span(r, plan.site.slab)
+	var a := maxf(s0, span.x)
+	var b := minf(s1, span.y)
+	return b > a and maxf(CityPlan.ramp_height(r, a), CityPlan.ramp_height(r, b)) + CityPlan.BRIDGE_CLEAR > y0
+
+
+## Ceiling parts are left out over a ramp where a mech walking it would pass through them (W1.5 follow-on, the ramp's
+## width plus LOW_RAMP_PAD a side): a light strip piece whole, a rib in pieces either side (CityDistrict collides what is
+## drawn). Over section seeds 1-40 x 2 / 3 / 5 decks that is ribs and strips only (tests/rim_cut_probe.gd): girders, ducts
+## and rim beams always leave a ramp BRIDGE_CLEAR.
+const LOW_RAMP_PAD := 0.5
+static func _low_over_ramp(plan: CityPlan, x0: float, x1: float, s0: float, s1: float, y0: float) -> bool:
+	for r: Dictionary in plan.ramps:
+		if ramp_low(plan, r, x0 - LOW_RAMP_PAD, x1 + LOW_RAMP_PAD, s0, s1, y0):
+			return true
+	return false
+
+
+## The x intervals of [x0, x1] over a low ramp (_low_over_ramp), each the ramp's width plus LOW_RAMP_PAD a side.
+static func _low_ramp_x(plan: CityPlan, x0: float, x1: float, s0: float, s1: float, y0: float) -> Array:
+	var out := []
+	for r: Dictionary in plan.ramps:
+		if ramp_low(plan, r, x0 - LOW_RAMP_PAD, x1 + LOW_RAMP_PAD, s0, s1, y0):
+			out.append([float(r["x0"]) - LOW_RAMP_PAD, float(r["x1"]) + LOW_RAMP_PAD])
+	return out
+
+
+## [u0, u1] less every interval in `cuts`: the pieces left, as [[a, b], ...] in order.
+static func _spans(u0: float, u1: float, cuts: Array) -> Array:
+	var out := [[u0, u1]]
+	for c: Array in cuts:
+		var nxt := []
+		for sp: Array in out:
+			if float(c[0]) > float(sp[0]) + 0.001:
+				nxt.append([float(sp[0]), minf(float(sp[1]), float(c[0]))])
+			if float(c[1]) < float(sp[1]) - 0.001:
+				nxt.append([maxf(float(sp[0]), float(c[1])), float(sp[1])])
+		out = nxt.filter(func(q: Array) -> bool: return float(q[1]) - float(q[0]) > 0.001)
+	return out
+
+
+## How far a ceiling part's solid reaches up past the ceiling's plane, into the slab collider over it (no seam between).
+const CEIL_COL_UP := 0.3
+
+
+static func _ceil_col(cols: Variant, k: String, x0: float, x1: float, s0: float, s1: float, y0: float, y1: float) -> void:
+	if cols != null:
+		(cols as Array).append({"k": k, "x0": x0, "x1": x1, "s0": s0, "s1": s1, "y0": y0, "y1": y1})
 
 
 ## The edge of a hole in the ceiling: the cut face of the slab above, a rim beam hanging below it, a rim light.

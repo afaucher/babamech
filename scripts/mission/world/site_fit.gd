@@ -108,14 +108,15 @@ static func _snap_ctx(d: CityDistrict, site: Vector2, reach: float, clear_r: flo
 
 # --- The fit rule: a snapped objective site the widest mech can reach ----------------------------------------------------
 
-const FIT_MARGIN := 0.5        ## m added to CityPlan.MECH_R_MAX: the disc that must get through (a corridor >= 8.2 m)
+const FIT_MARGIN := 0.5        ## m added to the widest half-width (CrewBody): the disc that must get through (a corridor >= 11.04 m)
 const FIT_GOAL := 0.9          ## the disc's centre must get within this share of the objective's radius of the site
 const FIT_CELL := 1.0          ## m: the reachability grid's cell
 const FIT_FALLBACK := 2.0      ## x the snap reach: how far the road-side fallback looks when nothing in reach fits
 
-## The fit radius: the widest player capsule plus the margin.
+## The fit radius: the widest crew mech's half-width (CrewBody.widest_half_width: it walks a passage straight, its shell
+## 2 x this wide) plus the margin.
 static func fit_r() -> float:
-	return CityPlan.MECH_R_MAX + FIT_MARGIN
+	return CrewBody.widest_half_width() + FIT_MARGIN
 
 
 ## THE FIT RULE (MissionWorld's flag, defend relay sites; plan data only, the same on every machine; opt-in: snap
@@ -125,7 +126,7 @@ static func fit_r() -> float:
 ## `reach`, clear), in snap's order (score, then s, then x), the first that the disc reaches wins. If none does, the
 ## nearest clear ROAD point (not on a block) within FIT_FALLBACK x reach that it reaches (nearest first, ties smaller s
 ## then x). "Reaches" is two tests, both plan data (R2.29, 2026-11-28): the fit disc gets there from the walk graph
-## (FitMask.query) AND the widest capsule (CityPlan.MECH_R_MAX) gets there from the deck's arrival point
+## (FitMask.query) AND the widest mech (a disc of CrewBody.widest_half_width) gets there from the deck's arrival point
 ## (arrival_reach(plan).has(pt, FIT_GOAL x obj_r): the REACH flood). NO LAST RESORT: when nothing passes, ok = false and
 ## fit = false, x / s / h still snap's pick (never the origin): the caller reports it (MissionWorld._site warns).
 ## Adds keys: fit, moved_for_fit.
@@ -206,16 +207,19 @@ const REACH_SNAP := 12.0          ## m: how far from `from` the flood looks for 
 const ARRIVAL_IN := 8.0           ## m in from the wall in front of the entry gate / past a ramp's foot
 
 
-## Whether a mech of radius r can stand at `point` (its centre: the cell under it) and walk there from `from` on plan's
-## deck. See REACH above.
-static func reachable(plan: CityPlan, from: Vector2, point: Vector2, r: float = CityPlan.MECH_R_MAX) -> bool:
+## Whether a mech of radius r (< 0: the widest crew mech's half-width, CrewBody.widest_half_width) can stand at `point`
+## (its centre: the cell under it) and walk there from `from` on plan's deck. See REACH above.
+static func reachable(plan: CityPlan, from: Vector2, point: Vector2, r: float = -1.0) -> bool:
 	return reach_mask(plan, from, r).has(point)
 
 
-## The REACH flood of plan's deck for radius r from `from` (cached per plan, radius and 1 m cell of `from`): has(point).
+## The REACH flood of plan's deck for radius r (< 0: CrewBody.widest_half_width) from `from` (cached per plan, radius and
+## 1 m cell of `from`): has(point).
 ## Its obstacle grid: the plan's fit mask (SiteFit.mask) when r is fit_r(), else a FitMask of radius r built without
 ## walk-graph seeds (the flood never reads them; `free` is the same grid either way, test_site_fit checks both).
-static func reach_mask(plan: CityPlan, from: Vector2, r: float = CityPlan.MECH_R_MAX) -> ReachMask:
+static func reach_mask(plan: CityPlan, from: Vector2, r: float = -1.0) -> ReachMask:
+	if r < 0.0:
+		r = CrewBody.widest_half_width()
 	var key := "%.2f:%d:%d" % [r, floori(from.x), floori(from.y)]
 	if plan.reach_masks.has(key):
 		return plan.reach_masks[key]
@@ -236,10 +240,10 @@ static func reach_mask(plan: CityPlan, from: Vector2, r: float = CityPlan.MECH_R
 	return rm
 
 
-## The placement reach of plan's deck (R2.29): the REACH flood of the widest capsule (CityPlan.MECH_R_MAX) from
+## The placement reach of plan's deck (R2.29): the REACH flood of the widest mech (CrewBody.widest_half_width) from
 ## arrival(plan). snap_fit and the depot placer accept a site only when this reaches it (cached like reach_mask).
 static func arrival_reach(plan: CityPlan) -> ReachMask:
-	return reach_mask(plan, arrival(plan), CityPlan.MECH_R_MAX)
+	return reach_mask(plan, arrival(plan), CrewBody.widest_half_width())
 
 
 ## The arrival point the plan exposes for its deck (arc coordinates; see REACH): ARRIVAL_IN in from the middle of the
@@ -674,14 +678,14 @@ static func gate_aprons(plan: CityPlan) -> Array[Rect2]:
 ## cut, a gate's staging bay mouth and exit corridor (MissionWorld.source_bay: door -> exit, + BAY_RUN beyond), a lift /
 ## shaft / ramp source (SOURCE_KEEP), a flag mast or relay; and stays WALK_GAP + the edge's half-width off every
 ## walk-graph edge's centre line (CityGraphs.walk_graph(plan, true): what enemies and bots path along). The STANDING AREA in front
-## of the socket wall (STAND_GAP out) must be clear ground (SiteFit.snap, a Strider capsule MECH_R: props, kept-
+## of the socket wall (stand_gap() out) must be clear ground (SiteFit.snap, a Strider capsule MECH_R: props, kept-
 ## clear boxes) and pass the WIDEST-MECH FIT below. Search: the plan site, then a 1 m grid nearest first out to
 ## PLACE_REACHES (widened in steps); each point also needs clear ground under the depot (SiteFit.snap at reach
 ## 0, the flag rule). FACING among the facings that pass: toward the nearest road (a mech walks up to it from the street),
 ## ties +s, +x, -s, -x.
 ## WIDEST-MECH FIT (2026-11-26: seed 22's d1_depot1, placed by the old plain-snap fallback inside a block, wedged a
 ## Bulwark): on the deck's fit mask (SiteFit.mask: Environment's grid of where a disc of fit_r() = the widest
-## capsule CityPlan.MECH_R_MAX + FIT_MARGIN stands among static obstacles, the same source as the objective site fit),
+## mech's half-width CrewBody.widest_half_width() + FIT_MARGIN stands among static obstacles, the same source as the objective site fit),
 ## with the flag masts / relays / depots placed already as obstacles too:
 ##   RING  every cell whose centre is fit_r() .. fit_r() + RING_W from the footprint is open: the widest mech can walk
 ##         right round the depot, so the depot never narrows a passage below its width (no gap a mech squeezes into and
@@ -689,7 +693,7 @@ static func gate_aprons(plan: CityPlan) -> Array[Rect2]:
 ##   STAND the standing spot's cell is open (the widest capsule stands there, within claim range);
 ##   REACH the standing spot connects (8-neighbour, open cells, never through the depot) to a cell on the deck's walk
 ##         graph (the mask's seeds): the widest mech gets there from the street network; and (R2.29) the widest capsule
-##         gets from the deck's arrival point to within CLAIM_RANGE - STAND_GAP (1.4 m) of it (SiteFit.arrival_reach).
+##         gets from the deck's arrival point to within CLAIM_RANGE - stand_gap() (0.78 m) of it (SiteFit.arrival_reach).
 ## NO FALLBACK: when nothing passes within PLACE_REACHES (tier 0), the same rules over the whole deck on a PLACE_FAR_STEP
 ## grid nearest first (tier 1), then without the walk-edge gap (tier 2: the fit rule already keeps every passage open);
 ## nothing on the deck -> the depot is not placed (unplaced; its cores are not moved elsewhere).
@@ -700,8 +704,8 @@ const WALK_HALF := {"street": 0.0, "lane": 0.0, "pedestrian": 0.0, "none": 2.5, 
 const RAMP_MOUTH := 12.0
 const BAY_RUN := 10.0
 const SOURCE_KEEP := 8.0
-const STAND_GAP := CityPlan.MECH_R_MAX + FIT_MARGIN + 0.5   ## m from the socket wall: inside the RING
-const MECH_R := 2.2
+const MECH_R := 2.2               ## m: the stand spot's clear-ground disc (props, kept-clear boxes; not a body size)
+const STAND_NOSE := 0.5           ## m between the widest nose and the socket wall at the stand spot (stand_gap)
 const ROAD_LOOK := 30.0           ## m a facing looks for a road
 const PLACE_REACHES: Array[float] = [25.0, 50.0, 80.0, 120.0]
 const RING_W := 1.0               ## m: the ring of open cells round the footprint (one cell)
@@ -780,11 +784,18 @@ static func rect_seg_dist(r: Rect2, a: Vector2, b: Vector2) -> float:
 	return best
 
 
-## The point in front of facing `f`'s socket wall where a pilot stands (STAND_GAP out from the wall).
+## m from the socket wall to where a pilot stands (stand_point): facing the wall, the widest mech's nose
+## (CrewBody.widest_front, the Strider's) STAND_NOSE off it, inside MissionDepots.CLAIM_RANGE (the fit disc, ~5.5 m,
+## would put it past claim range).
+static func stand_gap() -> float:
+	return CrewBody.widest_front() + STAND_NOSE
+
+
+## The point in front of facing `f`'s socket wall where a pilot stands (stand_gap() out from the wall).
 static func stand_point(at: Vector2, f: int) -> Vector2:
 	var half := SupplyDepot.footprint_half(f)
 	var dir: Vector2 = FACE_DIRS[f]
-	return at + dir * (absf(dir.x) * half.x + absf(dir.y) * half.y + STAND_GAP)
+	return at + dir * (absf(dir.x) * half.x + absf(dir.y) * half.y + stand_gap())
 
 
 ## Every 1 m grid offset within `reach` and beyond `inner` (< 0: from the centre), nearest first (ties smaller y, then
@@ -1014,12 +1025,12 @@ class DepotPlacer extends RefCounted:
 		return g
 
 	## Facing f of a depot at pt passes REACH: its stand spot connects to the walk graph's cells (_reaches_walk) AND the
-	## widest capsule gets from the deck's arrival point to within CLAIM_RANGE - STAND_GAP of it (SiteFit.arrival_reach,
+	## widest mech gets from the deck's arrival point to within CLAIM_RANGE - stand_gap() of it (SiteFit.arrival_reach,
 	## R2.29: so it stands inside claim range of the footprint).
 	func _stand_reaches(m: SiteFit.FitMask, pt: Vector2, f: int) -> bool:
 		var sp := SiteFit.stand_point(pt, f)
 		return _reaches_walk(m, SiteFit.footprint_rect(pt, f), sp) \
-				and _arrive.has(sp, MissionDepots.CLAIM_RANGE - SiteFit.STAND_GAP)
+				and _arrive.has(sp, MissionDepots.CLAIM_RANGE - SiteFit.stand_gap())
 
 	## The fit-mask cell offsets (relative to the cell under the candidate) of the RING round a footprint of orientation `o`
 	## (0: faces 0 / 2, 1: faces 1 / 3), for candidates on `at`'s 1 m grid (every candidate shares its fractional offset, so

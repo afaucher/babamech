@@ -342,12 +342,15 @@ func _hold() -> void:
 	# A beat every HOLD_EVERY_BY_CREW[0] (12 s solo): up to HOLD_BEAT groups at once, from two sources.
 	var every := float(PacingDirector.HOLD_EVERY_BY_CREW[0])
 	near(float(s.d.options["hold_every"]), every, 0.001, "solo: the hold's beat every HOLD_EVERY_BY_CREW[0] s")
-	var n := s.orders.size()
-	var t0 := float(s.orders[n - 1]["t"])
-	s.until(func(x: Sim) -> bool: return x.orders.size() > n, every + 1.0)
+	# (Objective orders only: since W1.8 an order takes its source for the rest of its tick, so the build group that used
+	# to share a source with the hold's start in the same tick goes out on the next one.)
+	var objective := func(x: Dictionary) -> bool: return x["reason"] == "objective"
+	var n := s.orders.filter(objective).size()
+	var t0 := float(s.orders.filter(objective)[n - 1]["t"])
+	s.until(func(x: Sim) -> bool: return x.orders.filter(objective).size() > n, every + 1.0)
 	near(s.t - t0, every, 0.5, "the second beat HOLD_EVERY after the start")
-	var beat: Array = s.step().filter(func(x: Dictionary) -> bool: return x["reason"] == "objective")
-	beat = s.orders.slice(n)
+	s.step()
+	var beat: Array = s.orders.filter(objective).slice(n)
 	if eq(beat.size(), PacingDirector.HOLD_BEAT, "a beat orders HOLD_BEAT groups (%s)" % str(beat)):
 		check(str(beat[0]["source"]) != str(beat[1]["source"]), "a beat's two groups from two sources")
 	s.step(int(30.0 / DT))

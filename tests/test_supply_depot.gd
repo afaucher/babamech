@@ -49,14 +49,14 @@ const KEEP_SEEDS: Array[int] = [1, 2, 3, 7, 17, 22, 26, 403112]
 ## corridors and sources, and 3 m (+ half-width) off every walk-graph edge (tier 0 / 1; tier 2 drops the latter); the
 ## standing area in front of the socket wall fits a mech capsule within claim range; seed 2 deck 1's depot left the road
 ## line at (-57, -154). WIDEST MECH (2026-11-26, seed 22's d1_depot1 wedged a Bulwark), measured on the built deck's
-## static collision with the widest capsule (CityPlan.MECH_R_MAX, BotFit): it stands at the standing spot; it gets there
+## static collision with the widest mech's disc (CrewBody.widest_half_width, BotFit): it stands at the standing spot; it gets there
 ## from a walk-graph edge by one or two straight lines; it walks right round the depot (a capsule probe every metre on a
 ## loop fit_r() off the footprint: no pocket, no gap narrower than the capsule). Every depot in sites is ok; seed 22 deck
 ## 1's second depot is validly placed or absent.
 func _keep_out() -> void:
 	var total := 0
 	var dropped := 0
-	var rb := CityPlan.MECH_R_MAX
+	var rb := CrewBody.widest_half_width()
 	for sd in KEEP_SEEDS:
 		var t := (load(MissionScene.SCENE) as PackedScene).instantiate() as MissionScene
 		t.city_mode = MissionScene.MODE_STACK
@@ -544,11 +544,13 @@ func _seconds(s: float) -> void:
 
 const G_DT := 1.0 / 60.0
 const G_LEAVE := 3.0           ## s of plain walk input to get FOOTPRINT + G_CLEAR m away
-const G_CLEAR := 3.0           ## m past the visible footprint (+ the capsule's radius)
+const G_CLEAR := 3.0           ## m past the visible footprint (+ the collider's reach, MechCatalog.body_reach)
+const G_TOUCH := 0.3           ## m on toward the depot within which a resting mech's collider counts as touching it
 var _g: MechController
 var _gd: SupplyDepot
 var _g_fail := 0
 var _g_judged := 0
+var _g_far := 0.0               ## m: the farthest a judged rest's centre stood off the footprint
 
 
 ## The real capsule of each chassis on a flat floor, the real depot body (no ring: edges straight up). Every case must
@@ -578,10 +580,11 @@ func _collision_flat() -> void:
 	for p: Vector3 in sh.points:
 		lo = lo.min(p)
 		hi = hi.max(p)
-	# Out of the pin band: the walls rise past every chassis' straight side (capsule height - radius above the feet).
+	# Out of the pin band: the walls rise past every chassis' straight side (the live walking capsule's height - radius
+	# above the feet: MechCatalog.walk_capsule, not the movement block's planning capsule).
 	for ch: String in ["strider", "bulwark", "wasp"]:
-		var mv := MechCatalog.movement(ch, true)
-		var band := float(mv["capsule_height"]) - float(mv["capsule_radius"])
+		var wc := MechCatalog.walk_capsule(ch)
+		var band := wc.y - wc.x
 		check(SupplyDepot.WALL_H > band + 0.3, "G: walls (%.1f m) above the %s's straight side (%.1f m)" % [SupplyDepot.WALL_H, ch, band])
 	near(hi.y, SupplyDepot.WALL_H, 0.01, "G: a flat top at the walls' height (no rim, no cap)")
 	near(lo.y, 0.0, 0.01, "G: from the floor")
@@ -606,7 +609,7 @@ func _collision_flat() -> void:
 
 
 func _g_cases(ch: String) -> void:
-	var r := _g_r()
+	var r := _g_reach()
 	var biped := not _g.hover_mode
 	for i in 16:
 		var a := TAU * i / 16.0
@@ -622,7 +625,7 @@ func _g_cases(ch: String) -> void:
 		var n := [Vector3(0, 0, 1), Vector3(1, 0, 0), Vector3(0, 0, -1), Vector3(-1, 0, 0)][sd] as Vector3
 		var half := 2.35 if sd % 2 == 0 else 3.3
 		var along := n.cross(Vector3.UP)
-		_g_place(n * (half + r + 0.05) - along * 6.0, -n)
+		_g_place(n * (half - _g.body_box().position.z + 0.05) - along * 6.0, -n)   # its nose just off the side
 		_g_fly()
 		_g_drive(Vector2(0.4, 1.0), 30)
 		_g_drive(Vector2(1.0, 0.3), 150)
@@ -654,8 +657,10 @@ func _g_cases(ch: String) -> void:
 		_g_leave("%s knocked against it from %d/8" % [ch, i])
 
 
-func _g_r() -> float:
-	return ((_g.get_node("Shape") as CollisionShape3D).shape as CapsuleShape3D).radius
+## The farthest the mech's collider (capsule + shell boxes) reaches from its axis, worst case (MechCatalog.body_reach):
+## start distances and the escape goal measure from it, so no approach starts with the shell inside the depot.
+func _g_reach() -> float:
+	return MechCatalog.body_reach(_g.chassis_id)
 
 
 func _g_local() -> Vector3:
@@ -719,7 +724,7 @@ func _g_leave(tag: String) -> void:
 	var nudge := 0.0
 	var low := false
 	var t := 0
-	var goal := _g_r() + G_CLEAR
+	var goal := _g_reach() + G_CLEAR
 	while t < roundi(G_LEAVE / G_DT) and _g_foot(_g_local()) < goal:
 		_g.step(G_DT)
 		nudge = maxf(nudge, _g._wedge_nudge)
@@ -735,12 +740,13 @@ func _g_leave(tag: String) -> void:
 
 
 ## On the real seed 7 decks (curved: the depot's edges follow the ring's up): every depot, Strider and Bulwark walking
-## into it from 16 directions (walk and run): from where it rests it must not be pinned: free (>= 1 m in 1.5 s) in at
+## into it from 16 directions (walk and run; the hovering Wasp is the flat case's: it flies at 6-10 m, over the top): from where it rests it must not be pinned: free (>= 1 m in 1.5 s) in at
 ## least 4 of 8 directions and straight away from the depot, with no wedge nudge (judged where it rests touching the
 ## depot; a rest against other scenery is not the depot's). (The full escape distance is the flat
 ## case's: real sites have props and kerbs round them.)
 func _collision_ring(dp: MissionDepots) -> void:
 	_kill_all()
+	var per := {}   # chassis -> rests judged
 	for id: String in dp.nodes:
 		_gd = dp.nodes[id]
 		for ch: String in ["strider", "bulwark"]:
@@ -750,7 +756,7 @@ func _collision_ring(dp: MissionDepots) -> void:
 			m.set_physics_process(false)
 			m.ring = td.stack.deck_ring(_gd.deck)
 			_g = m
-			var r := _g_r()
+			var r := _g_reach()
 			for i in 16:
 				var a := TAU * i / 16.0
 				var dir := Vector3(cos(a), 0, sin(a))
@@ -759,19 +765,29 @@ func _collision_ring(dp: MissionDepots) -> void:
 					_g.running = run_
 					_g_drive(Vector2(0, 1), 120)
 					_g.running = false
+					var j0 := _g_judged
 					_g_free("%s %s walks into it from %d/16%s" % [id, ch, i, " running" if run_ else ""])
+					per[ch] = int(per.get(ch, 0)) + _g_judged - j0
 			m.queue_free()
 			await frames(1)
-	print("[Test] G ring: %d rests against a depot judged" % _g_judged)
+	print("[Test] G ring: %d rests against a depot judged (%s) of %d approaches, centre up to %.2f m off the footprint" % [
+		_g_judged, per, dp.nodes.size() * 64, _g_far])
 	check(_g_judged >= 100, "G ring: enough rests against the depots (%d)" % _g_judged)
+	for ch: String in ["strider", "bulwark"]:
+		check(int(per.get(ch, 0)) >= dp.nodes.size() * 8, "G ring: enough %s rests against the depots (%d)" % [ch, int(per.get(ch, 0))])
 
 
 func _g_free(tag: String) -> void:
 	var startw := _g.global_transform
 	var start := _g_local()
-	if _g_foot(start) > _g_r() + 0.5:
-		return   # it rests against something else (a prop, a kerb, a tree): not the depot's matter
+	if not _g_touches():
+		return   # it rests against something else (a prop, a kerb, a tree) or short of it: not the depot's matter
 	_g_judged += 1
+	# Resting against the depot is standing in its claim range (the collider can keep the mech's centre up to its reach
+	# off the footprint: 3.5-5.5 m measured; MissionDepots.CLAIM_RANGE 6).
+	_g_far = maxf(_g_far, _g_foot(start))
+	check(_g_foot(start) <= MissionDepots.CLAIM_RANGE, "G ring: %s: rests against it %.2f m off the footprint, outside the claim range" % [
+		tag, _g_foot(start)])
 	var away := Vector3(start.x, 0, start.z).normalized()
 	var free := 0
 	var away_ok := false
@@ -795,3 +811,23 @@ func _g_free(tag: String) -> void:
 			free += 1
 	check(free >= 4 and away_ok and nudge <= 0.0, "G ring: %s: rests at (%.2f, %.2f, %.2f) and is pinned (moves %s, away last; nudge %.2f)" % [
 		tag, start.x, start.y, start.z, ",".join(moves), nudge])
+
+
+## Whether the mech as it rests touches the depot: its whole collider (the walking capsule and the shell boxes riding the
+## rig) moved G_TOUCH m on toward the depot's centre meets the depot's body. (Until 2026-11-30 this was "the capsule's
+## axis within its radius + 0.5 m of the footprint": with the Jolt + tight collider the hull / nose boxes reach 2-2.5 m
+## ahead of the walking capsule, so a mech resting against the depot stood 3.5-5.5 m off its footprint and only 4 of the
+## 384 approaches counted.)
+func _g_touches() -> bool:
+	var to := _gd.global_position - _g.global_position
+	var u := _g.up()
+	to -= u * to.dot(u)
+	if to.length() < 0.01:
+		return true
+	var kc := KinematicCollision3D.new()
+	if not _g.test_move(_g.global_transform, to.normalized() * G_TOUCH, kc, 0.001, true, 4):
+		return false
+	for i in kc.get_collision_count():
+		if kc.get_collider(i) == _gd.body:
+			return true
+	return false

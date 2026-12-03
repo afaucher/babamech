@@ -237,12 +237,17 @@ func run_client() -> void:
 			"fire":
 				var rk := td.combat.rack
 				rk.read_input = false   # the mouse poll would clear the trigger every step
+				# Aimed high over its own mech, never along the bay: with the crew slots laid out for the tight shells (2026-12)
+				# the host's bot stood in C's line of fire, C's shots downed it and B's drone revived it (a second revive given).
+				rk.manual_aim = true
+				rk.aim_point = td.mech.global_position + td.mech.up() * 60.0 - td.mech.global_basis.z * 10.0
 				for i in rk.slot_count():
 					if not rk._is_equipment(i):
 						rk.set_enabled(i + 1, true)
 				rk.set_trigger(true)
 				await sleep(float(data["s"]))
 				rk.set_trigger(false)
+				rk.manual_aim = false
 				await sleep(2.0)   # every shot resolved here (misses fly out, hits sent)
 				report("fire", {"shots": my_shots, "hits": my_hits.size()})
 			"near":

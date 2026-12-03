@@ -2,8 +2,9 @@ class_name ChaseCamera
 extends Camera3D
 ## Over-the-shoulder camera for a mech on the ring deck. The mouse moves the camera's own yaw and pitch (the look
 ## direction); the mech turns toward that yaw at its own turn rate, so the view is free but the body is heavy. "Up" is the
-## ring's radial up at the mech, and the look direction is carried along the curve every frame. A ray from the pivot keeps
-## the camera out of walls.
+## ring's radial up at the mech, and the look direction is carried along the curve every frame. A sphere swept from inside
+## the mech to the pivot and on to the camera keeps it out of walls and ceilings (probe_radius(): it covers the near plane);
+## under a ceiling the boom eases in and flattens instead of snapping (_ceiling_boom, W1.2), on every chassis.
 ##
 ## First person (toggle_first_person(), the C key in the test drive): the same camera moves to the pilot's eyes in the
 ## head that sticks out of the hatch, rigidly following the body (gait bob, landing dip) with the same look_dir / pitch,
@@ -27,7 +28,7 @@ var pitch := -0.18                 ## radians, negative looks down
 var pitch_min := -1.0
 var pitch_max := 0.55
 var distance := 16.0               ## metres behind the pivot
-var height := 9.5                  ## pivot height above the mech's feet
+var height := BASE_HEIGHT          ## pivot height above the mech's feet
 var shoulder := 3.2                ## pivot offset to the right
 var base_fov := 70.0               ## default wide FOV (deg)
 var zoom_fov := 32.0               ## RMB zoomed FOV (deg)
@@ -70,6 +71,17 @@ var _fit_check_t := 0.0            ## s until the next signature check
 var _fit_task := -1                ## WorkerThreadPool task running a fit, -1 = none
 var _fit_job: Dictionary = {}      ## that task's input / output
 var _fit_snap := true              ## the next fit to land snaps in (fresh target / respawn) instead of blending
+var _ceil_room := 100.0            ## eased room (m) the camera has to rise above the pivot under a ceiling
+var _probe_shape: SphereShape3D    ## the collision probe (radius probe_radius(), set per query)
+
+## Ceiling handling (W1.2 / W1.5, 2026-11-28; every chassis): the room above the pivot is probed with the camera sphere and
+## eased; short of room the boom flattens and shortens instead of snapping in against the slab.
+const PROBE_PAD := 0.2               ## m added to the near plane's corner distance for the probe sphere's radius
+const CEIL_GAP := 0.5                ## m kept between the probe sphere and a ceiling above the camera
+const CEIL_LOOKAHEAD := 0.35         ## s of the mech's upward speed the ceiling room anticipates
+const CEIL_EASE_IN := 12.0           ## 1/s: the eased room follows a lower ceiling this fast ...
+const CEIL_EASE_OUT := 3.0           ## 1/s: ... and a higher one this slowly
+const BOOM_MIN := 0.45               ## share of the boom kept when there is no room left above the pivot
 
 ## Fits per loadout (chassis, head, loadout, body / head scale, camera numbers): a respawn with the same loadout reuses it.
 static var _fit_cache: Dictionary = {}
@@ -92,6 +104,21 @@ const CHASSIS_FRAMING := {
 		"anchor_height": 2.8, "pitch_min": -1.15},
 }
 const FRAMING_KEYS := ["height", "distance", "shoulder", "zoom_distance", "zoom_shoulder", "anchor_height", "pitch_min"]
+const BASE_HEIGHT := 9.5             ## the default pivot height (the Strider's framing)
+## m of free air above the pivot a hover body's automatic height hold keeps under a slab (MechController.cam_room =
+## hold_clearance()), so the boom has room at the usual pitch (the camera rides ~2.3 m over the pivot at the default
+## -0.18 rad on the Wasp's 13 m boom) and does not have to be eased in just by hovering under the ceiling.
+const HOLD_CEILING_ROOM := 3.0
+
+
+## The pivot height above the feet of a chassis' framing (CHASSIS_FRAMING, else BASE_HEIGHT).
+static func pivot_height(chassis_id: String) -> float:
+	return float((CHASSIS_FRAMING.get(chassis_id, {}) as Dictionary).get("height", BASE_HEIGHT))
+
+
+## m of free air above the feet the hover hold keeps under a slab for this chassis' camera: pivot + HOLD_CEILING_ROOM.
+static func hold_clearance(chassis_id: String) -> float:
+	return pivot_height(chassis_id) + HOLD_CEILING_ROOM
 var framed_chassis := ""             ## the chassis whose framing is applied ("" = none yet)
 var _base_framing: Dictionary = {}   ## the FRAMING_KEYS values before any chassis framing (restored for the Strider)
 
@@ -272,43 +299,111 @@ func _process(delta: float) -> void:
 	fit_extra = _fit_offset(delta)
 	var cur_shoulder := lerpf(shoulder, zoom_shoulder, zoom_amount) + fit_extra.x
 	var cur_dist := lerpf(distance, zoom_distance, zoom_amount)
-	# Two-stage collision from inside the mech's torso capsule so neither pivot nor camera can poke through the ceiling or walls.
+	# Collision from inside the mech's torso capsule so neither pivot nor camera can poke through the ceiling or walls.
+	# Every probe is a sphere of probe_radius() (it covers the near plane, so the view never clips into what it stops at).
 	var anchor := target.global_position + up * anchor_height
 	var pivot := target.global_position + up * (height + fit_extra.y) + right * cur_shoulder
 	var space := get_world_3d().direct_space_state
+	var rad := probe_radius()
 	var boom_hit := false
+	var elev := -pitch   # the boom's elevation: the camera sits above the pivot when looking down
+	var boom := cur_dist
 	if space != null:
-		# Stage 1: anchor -> pivot (keeps shoulder/head offset strictly under the ceiling and out of side walls).
-		var q1 := PhysicsRayQueryParameters3D.create(anchor, pivot)
-		q1.exclude = [target.get_rid()]
-		var h1 := space.intersect_ray(q1)
-		if not h1.is_empty():
+		# Stage 1: anchor -> pivot: the pivot stops collide_margin short of anything in the way (continuous: it does not
+		# jump when it first touches), so the shoulder / head offset stays under the ceiling and out of side walls.
+		var d1 := pivot - anchor
+		var l1 := d1.length()
+		if l1 > 1e-4:
+			var dir1 := d1 / l1
+			var free1 := _free_along(space, anchor, dir1 * (l1 + collide_margin), rad)
+			pivot = anchor + dir1 * clampf(free1 - collide_margin, 0.0, l1)
+		# Ceiling over the pivot (W1.2): the room the camera has to rise above the pivot, less CEIL_GAP and what the mech's
+		# climb covers in CEIL_LOOKAHEAD s, eased (in fast, out slowly). Short of room the boom first flattens and
+		# shortens (_ceiling_boom), and with none left the pivot itself comes down: never a snap from rising to a ceiling.
+		var rise_v := maxf(target.velocity.dot(up), 0.0) * CEIL_LOOKAHEAD
+		var room := _free_along(space, pivot, up * (cur_dist + rise_v + CEIL_GAP + 2.0), rad) - CEIL_GAP - rise_v
+		if not _init_done or smooth <= 0.0:
+			_ceil_room = room
+		else:
+			var rate := CEIL_EASE_IN if room < _ceil_room else CEIL_EASE_OUT
+			_ceil_room = lerpf(_ceil_room, room, clampf(delta * rate, 0.0, 1.0))
+		if _ceil_room < 0.0:
+			pivot -= up * minf(-_ceil_room, maxf((pivot - anchor).dot(up), 0.0))
+		var cb := _ceiling_boom(cur_dist, elev, _ceil_room)
+		boom = cb.x
+		elev = cb.y
+		# Stage 2: pivot -> the boom's end (walls, and the backstop for a ceiling the easing has not caught up with).
+		var bdir := -look_dir * cos(elev) + up * sin(elev)
+		var free2 := _free_along(space, pivot, bdir * boom, rad)
+		if free2 < boom - 1e-3:
 			boom_hit = true
-			var d1 := (pivot - anchor).normalized()
-			var n1 := (h1["normal"] as Vector3).normalized()
-			pivot = (h1["position"] as Vector3) - d1 * collide_margin + n1 * 0.25
-		# Stage 2: clamped pivot -> desired boom position.
-		var raw_want := pivot - view * cur_dist
-		var q2 := PhysicsRayQueryParameters3D.create(pivot, raw_want)
-		q2.exclude = [target.get_rid()]
-		var h2 := space.intersect_ray(q2)
-		if not h2.is_empty():
-			boom_hit = true
-			var n2 := (h2["normal"] as Vector3).normalized()
-			var hit_d := pivot.distance_to((h2["position"] as Vector3) + view * collide_margin + n2 * 0.25)
-			cur_dist = clampf(hit_d, 0.5, cur_dist)
+			boom = clampf(free2 - maxf(collide_margin - rad, 0.0), minf(0.5, free2), boom)
+	var boom_dir := -look_dir * cos(elev) + up * sin(elev)
 	# Snap inward immediately on collision (never lag outside a ceiling/wall); smooth outward recovery.
-	if not _init_done or smooth <= 0.0 or boom_hit or cur_dist < _cur_boom:
-		_cur_boom = cur_dist
+	if not _init_done or smooth <= 0.0 or boom_hit or boom < _cur_boom:
+		_cur_boom = boom
 	else:
-		_cur_boom = lerpf(_cur_boom, cur_dist, clampf(delta * smooth, 0.0, 1.0))
-	var want := pivot - view * _cur_boom
+		_cur_boom = lerpf(_cur_boom, boom, clampf(delta * smooth, 0.0, 1.0))
+	var want := pivot + boom_dir * _cur_boom
 	if not _init_done or smooth <= 0.0 or boom_hit:
 		_pos = want
 		_init_done = true
 	else:
 		_pos = _pos.lerp(want, clampf(delta * smooth, 0.0, 1.0))
+		if space != null:   # the smoothed point never ends past a surface (a ceiling above it included)
+			var off := _pos - pivot
+			var lo := off.length()
+			if lo > 1e-3:
+				var fr := _free_along(space, pivot, off, rad)
+				if fr < lo - 1e-3:
+					_pos = pivot + off / lo * fr
 	global_transform = Transform3D(Basis.looking_at(view, up), _pos)
+
+
+## The camera probe's radius: the distance from the eye to a corner of the near plane at the current FOV (vertical, the
+## viewport's aspect), plus PROBE_PAD. A sphere this big that stops short of a surface keeps the whole near plane out of it.
+func probe_radius() -> float:
+	var asp := 16.0 / 9.0
+	if is_inside_tree():
+		var vs := get_viewport().get_visible_rect().size
+		if vs.y > 0.0:
+			asp = vs.x / vs.y
+	var hh := near * tan(deg_to_rad(fov) * 0.5)
+	return sqrt(near * near + hh * hh * (1.0 + asp * asp)) + PROBE_PAD
+
+
+## Under a ceiling: Vector2(boom length, elevation) so the camera rises no more than `room` m above the pivot. Looking down
+## the full boom would rise boom x sin(elev); short of room it flattens and shortens together (to BOOM_MIN of the boom
+## and level with the pivot at no room), continuous in `room`, so it eases with the clearance. Looking level or up: as is.
+static func _ceiling_boom(boom: float, elev: float, room: float) -> Vector2:
+	if elev <= 0.0:
+		return Vector2(boom, elev)
+	var rise := boom * sin(elev)
+	if rise <= room:
+		return Vector2(boom, elev)
+	var s := clampf(room / rise, 0.0, 1.0)
+	var l := boom * lerpf(BOOM_MIN, 1.0, s)
+	return Vector2(l, asin(clampf(maxf(room, 0.0) / l, 0.0, sin(elev))))
+
+
+## How far a sphere of radius `r` moves from `from` along `motion` before touching anything but the target (the motion's
+## length when free; 0 when it already touches). All layers (the default mask: the deck slabs are on layer 1).
+func _free_along(space: PhysicsDirectSpaceState3D, from: Vector3, motion: Vector3, r: float) -> float:
+	var total := motion.length()
+	if total < 1e-6:
+		return 0.0
+	if _probe_shape == null:
+		_probe_shape = SphereShape3D.new()
+	_probe_shape.radius = r
+	var q := PhysicsShapeQueryParameters3D.new()
+	q.shape = _probe_shape
+	q.exclude = [target.get_rid()]
+	q.transform = Transform3D(Basis.IDENTITY, from)
+	q.motion = motion
+	var res := SafeCast.cast_motion(space, q)   # Jolt skips a body the probe starts inside (SafeCast)
+	if res.is_empty():
+		return 0.0
+	return float(res[0]) * total
 
 
 # --- Clearance fit (CameraClearance) -----------------------------------------------------------------------------

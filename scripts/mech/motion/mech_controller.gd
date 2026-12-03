@@ -38,17 +38,41 @@ extends CharacterBody3D
 ## moves it at walk_speed (cruise) / run_speed (`running` = boost) the same forward and sideways, accel toward the wanted
 ## velocity and, with no move input, a drift that eases to a stop (hover_drag x speed + hover_brake). `climb_input`
 ## (-1..1: Space / Ctrl) climbs / descends at climb_rate (eased at climb_accel; the descent slows near the surface, so it
-## settles gently). With no climb input it HOLDS its height above the SURFACE UNDER IT (_surface_alt: the capsule's
-## footprint swept down under the feet, and under where its ground-plane velocity takes it in hover_ahead s, swept from
-## as high as the deck above allows, so a roof ahead lifts it before it gets there and a ledge behind it is only left once
-## the footprint is clear of it), never lower than hover_height and never into the slab above (headroom()). No altitude cap:
+## settles gently; the climb eases to a stop HEAD_MARGIN under the slab above). HEIGHT HOLD (Wasp playtest W1.1 / W1.2,
+## 2026-11-28): with no climb input it holds its SET HEIGHT, a height above the DECK FLOOR (deck_height(): the floor of the
+## deck it is in, from the ring geometry, see _level), not above the surface under it. Releasing the climb / descent sets
+## it to where braking stops it (a take-off released within hover_height of the ground sets hover_height); only
+## climb_input changes it (set_height()). Over an obstacle the hold only rises enough to keep hover_height over it
+## (_surface_alt: the capsule's footprint swept down under the feet, and under where its ground-plane velocity takes it in
+## hover_ahead s, swept from as high as the deck above allows, so a roof ahead lifts it before it gets there, not into
+## its edge, and a ledge behind it is only left once the footprint is clear of it), then drops back to the set height.
+## Over a shaft or a ramp's hole it keeps the set height (it never sinks into them by itself). The set height is kept as
+## an absolute level (above the lowest deck's floor), so passing a deck's floor line in a shaft or on a ramp re-bases it
+## onto the new deck's floor without any jump. CEILING: the automatic hold keeps `cam_room` m of free air above the feet
+## for the chase camera (ChaseCamera.hold_clearance: its pivot height + a margin; a release under the slab sets the height
+## there), except that an obstacle's hover_height clearance may take it up to HEAD_MARGIN under the slab; the pilot's
+## climb may go up to HEAD_MARGIN. No altitude cap:
 ## only collision stops it, so it flies through ceiling openings and shafts. Touching a walkable floor (floor_max_angle)
 ## while descending, falling or with a hard impact LANDS it (grounded(): on its legs, zero velocity, it turns but does
 ## not move; climb_input > 0 lifts off); a steeper face never lands it, it slides down along it. Shut down or with a
 ## dead fan (can_fly() false) it falls under gravity onto its legs (hard_landing as for walkers) and, rebooted, stays
 ## landed until climb_input lifts it off. Heat: hovering in place costs nothing, moving walk_heat .. run_heat by speed
 ## like a walker, climbing up to run_heat (the larger of the two), cooling x landed_cooling while landed. thrust_input,
-## auto_burn and the step-up are not used. Hooks for every chassis: can_fly(), working_fans(), altitude(), headroom().
+## auto_burn and the step-up are not used. Hooks for every chassis: can_fly(), working_fans(), altitude(), headroom(),
+## deck_height(); hover only: set_height().
+##
+## THE BODY (user 2026-11-29: "Lets do jolt+tight"; MechFit, MechCatalog "THE COLLIDER"): the collider is the walking
+## capsule fitted to the lower body (the feet, stepping, floor snap, slopes, the landing probe and altitude() are the
+## capsule's) plus the SHELL: one box per rigid part ("Body_<i>" children, BoxShape3D: hull, nose, pods, mounts, the
+## pilot's head, the fans, the back items), each riding its part's node (pose_shell(), after every rig pose: the walking
+## body's lean / sway / bob, the Wasp's bank and fan tilt), so the body never passes through the world; legs, twisting
+## hips and the guns stay outside. Derived from the art on every machine (puppets too), refitted when the model's head or
+## loadout changes (_shell_sync); nothing streamed. move_and_slide, move_and_collide (the nudges, the step-up's rise, the
+## landed settle) and the overlap test take every shape. The envelope's public accessors: body_box() (its standing
+## bounds in the local frame, this mech's head and loadout), body_top(), body_half_width(), body_reach() (as posed now);
+## MechCatalog.body_box(id) / body_reach(id) are the worst case over heads, back items and poses. headroom() is the free
+## rise of the whole body, landing_distance() includes a box landing first, and the hover hold's path probe, ceiling and
+## camera room use the body's top.
 
 var ring: RingFrame                  ## the deck this mech stands on; null = flat world (+Y up)
 var walk_speed := 12.0               ## m/s
@@ -82,8 +106,10 @@ var climb_accel := 18.0              ## m/s^2 toward the wanted vertical speed (
 var hover_drag := 0.6                ## 1/s: with no move input the drift slows by this share of its speed per second ...
 var hover_brake := 3.0               ## m/s^2 ... plus this constant brake (it eases to a stop, does not stop dead)
 var hover_height := 3.0              ## m: the lowest height it holds above the surface under it
-var hover_ahead := 1.2               ## s of ground-plane velocity it looks ahead for a rising surface
+var hover_ahead := 1.6               ## s of ground-plane velocity it looks ahead for a rising surface
 var landed_cooling := 1.5            ## cooling multiplier while landed
+var cam_room := 0.0                  ## m of free air above the feet the automatic hold keeps under a slab (the chase
+                                     ## camera's pivot + margin: ChaseCamera.hold_clearance, set by apply_chassis; 0 = none)
 
 signal hard_landing(speed: float, severity: float)   ## severity 0..1 above safe_land_speed
 signal overheated
@@ -122,12 +148,23 @@ var _burn_throttle := 1.0            ## share of thrust_accel the automatic burn
 var _probe: SphereShape3D            ## the landing probe: the capsule's bottom (radius x PROBE_SHRINK); null = a ray
 var _landed := true                  ## hover: on its legs (grounded()); a hover body starts landed
 var _settle := false                 ## hover: placed landed (set_landed(true)): the next landed step drops it up to SETTLE_DROP onto the floor
-var _hold := 0.0                     ## hover: the height (m) it holds above the surface under it
-var _hold_free := true               ## hover: the hold is not set (climbing, falling, no surface in range): take it anew
+var _hold := 0.0                     ## hover: the set height, as a level (_level: m above the lowest deck's floor)
+var _hold_free := true               ## hover: the hold is not set (climbing, falling, placed): take it anew
+var _takeoff := false                ## hover: this climb started from landed (a release low sets hover_height)
+var _climb_capped := false           ## hover: this step's climb is held back under the slab (HEAD_MARGIN): not stuck
+var _body_probe: CapsuleShape3D      ## hover: the body's path probe (_body_free)
 var _stuck_t := 0.0                  ## s pushing without moving, not into a plain wall (_stuck_guard)
 var _stuck_tries := 0                ## stuck nudges tried in this push (STUCK_TRIES at most)
 var unstuck_count := 0               ## stuck nudges that moved the body (diagnostics, tests)
 var _stuck_normals: Array[Vector3] = []   ## the faces touched in this slow stretch (_stuck_guard)
+## The shell (_build_body_shapes, from MechFit.shell at spawn: derived, the same on every machine).
+var _body_box := AABB()              ## the whole collider's standing bounds in the local frame (body_box())
+var _path: Array = []                ## per shell box [node, path probe (PATH_SHRINK smaller a side), up / down probe
+                                     ## (PATH_SHRINK smaller in x and z only), the part's node path under the model, its
+                                     ## unscale (MechFit.shell), the part's node (bound late)]: sweeps never start in a graze
+var _roof: Array = []                ## the _path entries whose top no higher shape covers (headroom sweeps these)
+var _floors: Array = []              ## the _path entries whose bottom no lower shape covers (landing_distance sweeps these)
+var _shell_key := ""                 ## the chassis / head / loadout the shell was fitted to (_shell_sync)
 
 const MAX_SPEED := 150.0             ## m/s backstop (a 3-deck free fall is ~80, a long thrust climb less)
 const RECONCILE_SLACK := 0.5         ## m/s of vertical speed the achieved motion may lag before it is cut back
@@ -153,6 +190,9 @@ const STUCK_WALL_SPREAD := 0.5236    ## rad (30 deg): contacts this close to the
 const STUCK_HEAD_ON := 0.85          ## the wish into that face's normal beyond this (within ~32 deg) is a plain wall
 const NUDGE_DIST := 0.6              ## m per stuck nudge
 const NUDGE_MIN_SHARE := 0.5         ## a nudge direction counts when the capsule moves at least this share of it
+const FLOOR_LOOK := 3.0              ## m over the feet the floor guard's ray starts (inside the capsule; _floor_guard)
+const SINK_SLACK := 0.25             ## m the feet may be under the floor's top before the guard lifts them
+const SLIDE_LIFT := 0.05             ## m over the floor the guard's walk-out is tested (_slides_out)
 ## Hover branch.
 const HOVER_FANS := 2               ## lift fans of a hover chassis (can_fly needs them all)
 const ZONE_ALT := 8.0                ## m: a hover body counts in an objective zone / at a depot within this of the ground (a Strider's height)
@@ -161,7 +201,8 @@ const HOVER_LOOK_UP := 40.0          ## m above the feet the look-ahead sweeps f
 const HEADROOM_MAX := 500.0          ## m: headroom() in the open
 const SWEEP_FINE := 0.03             ## m: the probes' refined precision (_sweep)
 const CAST_CHECK := 8.0              ## m: _cast re-sweeps this far before its first estimate
-const HEAD_MARGIN := 0.5            ## m: the hold stays this far under the slab above
+const HEAD_MARGIN := 0.5            ## m: the pilot's climb stops this far under the slab above (the hold: cam_room)
+const BODY_LIFT := 0.3               ## m: the body's path probe (_body_free) starts this far over the feet
 const HOLD_GAIN := 2.0               ## 1/s: wanted vertical speed per metre of height error (small errors)
 const HOLD_BRAKE := 0.5              ## share of climb_accel the height hold plans to brake with (no overshoot)
 const LAND_EASE := 5.0               ## m: descending, the speed eases down below this height ...
@@ -169,6 +210,14 @@ const LAND_SLOW := 0.25              ## ... to this share of climb_rate at the t
 const LANDED_SNAP := 0.5             ## m: floor snap while landed (0 in flight, so a scraped ramp never holds it)
 const LANDED_PRESS := 1.0            ## m/s: the press into the floor that keeps a landed body on it
 const SETTLE_DROP := 6.0             ## m: a placement (spawn, respawn, redeploy) set landed this far above a floor settles onto it
+## The body boxes.
+const BODY_META := &"mech_body_shape" ## meta on the CollisionShape3D children apply_chassis builds (rebuilt on a re-apply)
+const BOX_OFF := &"mech_box_off"     ## meta on a shell box: its centre in its piece's frame (pose_shell)
+const POSE_SINK := 0.005             ## m: touching something, a box re-poses unless that sinks it deeper than this (pose_shell)
+const SOLE_BAND := 1.1               ## m over the feet a hover body's floor contact may be to land it (_soles_down)
+const PATH_SHRINK := 0.1             ## m: the hover path probe's boxes are this much smaller a side (a graze is not a block)
+const HEADROOM_LOOK := 60.0          ## m: in the open over the capsule, the body boxes are swept up this far for a roof
+const CAST_CHUNK := 24.0             ## m: the body boxes' long sweeps go in steps this long (a long cast skips thin slabs)
 
 
 func net_fields() -> Dictionary:
@@ -194,7 +243,10 @@ func net_fields() -> Dictionary:
 		"hover_brake": Net.SPAWN, "hover_height": Net.SPAWN, "hover_ahead": Net.SPAWN, "landed_cooling": Net.SPAWN,
 		"climb_input": Net.PRIVATE, "fans_alive": Net.PRIVATE, "downed": Net.PRIVATE,
 		"_landed": Net.PRIVATE, "_settle": Net.LOCAL, "_hold": Net.PRIVATE, "_hold_free": Net.PRIVATE,
+		"_takeoff": Net.PRIVATE, "_climb_capped": Net.PRIVATE, "_body_probe": Net.LOCAL, "cam_room": Net.SPAWN,
 		"_stuck_t": Net.PRIVATE, "_stuck_tries": Net.PRIVATE, "unstuck_count": Net.PRIVATE, "_stuck_normals": Net.PRIVATE,
+		# The shell: derived from the art at spawn on every machine (puppets too), posed from the rig; nothing streamed.
+		"_body_box": Net.LOCAL, "_roof": Net.LOCAL, "_floors": Net.LOCAL, "_path": Net.LOCAL, "_shell_key": Net.LOCAL,
 	}
 
 
@@ -207,8 +259,9 @@ func _ready() -> void:
 
 
 ## Take chassis `id`'s movement numbers (MechCatalog.movement: speeds, turn, accel, thrust, heat, landing thresholds,
-## heat_cap / cooling) and size the collision capsule (a CollisionShape3D child holding a CapsuleShape3D, its bottom at the
-## feet) to the chassis' capsule_radius / capsule_height. Every machine applies it at spawn from the crew entry's chassis
+## heat_cap / cooling), size the collision capsule (a CollisionShape3D child holding a CapsuleShape3D, its bottom at the
+## feet) to MechFit's walking capsule and build the shell (for the default head and loadout until the rig's model shows
+## its own: _shell_sync). Every machine applies it at spawn from the crew entry's chassis
 ## (MechSpawn.make), so puppets carry the same numbers and nothing extra is streamed.
 ## `drafts`: a MechCatalog.DRAFT_CHASSIS id is itself (the hover lab and its tests: the Wasp), else the Strider (the game:
 ## a draft is not playable). A hover chassis (entry "move" "hover") also takes its HOVER_KEYS and sets hover_mode.
@@ -220,17 +273,240 @@ func apply_chassis(id: String, drafts: bool = false) -> void:
 	heat_cap = float(mv["heat_cap"])
 	cooling = float(mv["cooling"])
 	hover_mode = str(MechCatalog.entry(chassis_id).get("move", "")) == "hover"
+	cam_room = 0.0
 	if hover_mode:
 		for k: String in MechCatalog.HOVER_KEYS:
 			set(k, float(mv[k]))
+		cam_room = ChaseCamera.hold_clearance(chassis_id)
+	_apply_fit(_shell_fit("chicken", MechCatalog.sanitize_loadout(chassis_id, {}, drafts)))   # the model's own: _shell_sync
+
+
+## MechFit's capsule and shell for this chassis flown with `head` / `loadout` (the rig's scale).
+func _shell_fit(head: String, loadout: Dictionary) -> Dictionary:
+	var rig := get_node_or_null("Rig") as MechRig
+	_shell_key = "%s|%s|%s" % [chassis_id, head, str(loadout)]
+	return MechFit.shell(chassis_id, head, loadout, rig.mech_scale if rig != null else 2.0)
+
+
+## Size the capsule to `fit`'s and build its shell.
+func _apply_fit(fit: Dictionary) -> void:
 	for c in get_children():
 		if c is CollisionShape3D and (c as CollisionShape3D).shape is CapsuleShape3D:
 			var cap := (c as CollisionShape3D).shape as CapsuleShape3D
-			cap.radius = float(mv["capsule_radius"])
-			cap.height = float(mv["capsule_height"])
+			cap.radius = (fit["capsule"] as Vector2).x
+			cap.height = (fit["capsule"] as Vector2).y
 			(c as CollisionShape3D).position = Vector3(0, cap.height * 0.5, 0)
 			_probe = null   # the landing probe follows the capsule's radius
 			break
+	_build_body_shapes(fit["pieces"])
+
+
+## Refit the shell when the rig's model shows another head or loadout than the one fitted (the spawn's configure, a
+## test's reconfigure). Every machine, puppets too (derived from the spawn data the model shows).
+func _shell_sync() -> void:
+	if not PerfProbe.on:
+		_shell_sync_run()
+		return
+	var t0 := Time.get_ticks_usec()
+	_shell_sync_run()
+	PerfProbe.add("tf.tight_sync", Time.get_ticks_usec() - t0)
+
+
+## (PerfProbe-timed by the wrapper above.)
+func _shell_sync_run() -> void:
+	var rig := get_node_or_null("Rig") as MechRig
+	if rig == null or rig.model == null or rig.model.chassis_id != chassis_id:
+		return
+	if _shell_key == "%s|%s|%s" % [chassis_id, rig.model.head_id, str(rig.model.loadout)]:
+		return
+	_apply_fit(_shell_fit(rig.model.head_id, rig.model.loadout))
+
+
+## The shell (MechFit.shell's pieces): one CollisionShape3D child "Body_<i>" per piece (replacing earlier ones), a
+## BoxShape3D at its standing transform (pose_shell moves it); then the envelope (_body_box) and which boxes the sweeps
+## need (_roof: a top no higher shape's footprint covers; _floors: likewise for a bottom; the capsule counts as its square
+## footprint).
+func _build_body_shapes(list: Array) -> void:
+	for c in get_children():
+		if c.has_meta(BODY_META):
+			remove_child(c)
+			c.queue_free()
+	_roof = []
+	_floors = []
+	_path.clear()
+	var cap := _capsule_shape()
+	var r := cap.radius if cap != null else 0.0
+	var h := cap.height if cap != null else 0.0
+	var rects := [[AABB(Vector3(-r, 0.0, -r), Vector3(2.0 * r, h, 2.0 * r)), null]]   # [bounds standing, entry]
+	_body_box = rects[0][0]
+	for i in list.size():
+		var s: Dictionary = list[i]
+		var pts: PackedVector3Array = s["points"]   # the box's corners in the piece's frame
+		var pb := AABB(pts[0], Vector3.ZERO)
+		for q in pts:
+			pb = pb.expand(q)
+		var rest: Transform3D = s["rest"]
+		var cs := CollisionShape3D.new()
+		cs.name = "Body_%d" % i
+		var bx := BoxShape3D.new()
+		bx.size = pb.size
+		cs.shape = bx
+		cs.set_meta(BOX_OFF, pb.get_center())   # the box's centre in the piece's frame (pose_shell)
+		cs.transform = rest * Transform3D(Basis.IDENTITY, pb.get_center())
+		cs.set_meta(BODY_META, true)
+		add_child(cs)
+		var probe := BoxShape3D.new()
+		probe.size = (pb.size - Vector3.ONE * 2.0 * PATH_SHRINK).max(Vector3.ONE * 0.05)
+		var vprobe := BoxShape3D.new()
+		vprobe.size = (pb.size - Vector3(2.0, 0.0, 2.0) * PATH_SHRINK).max(Vector3.ONE * 0.05)
+		var entry := [cs, probe, vprobe, s["frame"], s["unscale"], null]
+		_path.append(entry)
+		var hull := rest * pb   # the bounds standing (the piece rides its part: pose_shell)
+		rects.append([hull, entry])
+		_body_box = _body_box.merge(hull)
+	for a: Array in rects:
+		if a[1] == null:
+			continue
+		var ab: AABB = a[0]
+		var roof := true
+		var floor_ := true
+		for b: Array in rects:
+			if b == a:
+				continue
+			var bb: AABB = b[0]
+			var over := bb.position.x <= ab.position.x and bb.end.x >= ab.end.x and bb.position.z <= ab.position.z \
+				and bb.end.z >= ab.end.z
+			roof = roof and not (over and bb.end.y > ab.end.y)
+			floor_ = floor_ and not (over and bb.position.y < ab.position.y)
+		if roof:
+			_roof.append(a[1])
+		if floor_:
+			_floors.append(a[1])
+
+
+## The movement collider's standing bounds in the local frame (feet = 0, -Z forward): the capsule and every shell box,
+## this mech's head and loadout. MechCatalog.body_box(chassis) is the worst case over heads, back items and poses.
+func body_box() -> AABB:
+	return _body_box
+
+
+## m from the feet to the top of the collider (the pilot's comb, the mortar, the fans: the whole body).
+func body_top() -> float:
+	return _body_box.end.y
+
+
+## The collider's widest point from the centre line, sideways (m): half the width an opening needs, straight through.
+func body_half_width() -> float:
+	return maxf(-_body_box.position.x, _body_box.end.x)
+
+
+## The farthest the collider reaches from the up axis as posed now (a box corner, m): the room it sweeps turning on the
+## spot. MechCatalog.body_reach(chassis) is the worst case over heads, back items and poses.
+func body_reach() -> float:
+	var out := 0.0
+	var cap := _capsule_shape()
+	if cap != null:
+		out = cap.radius
+	for p: Array in _path:
+		for q in _box_corners(p[0] as CollisionShape3D):
+			out = maxf(out, Vector2(q.x, q.z).length())
+	return out
+
+
+## m from the feet to the top of the collider as posed now (headroom() sweeps the boxes as they are: room + this is the
+## slab's height over the feet; body_top() is the standing top).
+func _live_top() -> float:
+	var cap := _capsule_shape()
+	var out := cap.height if cap != null else 0.0
+	for p: Array in _path:
+		for q in _box_corners(p[0] as CollisionShape3D):
+			out = maxf(out, q.y)
+	return out
+
+
+## A shell box's 8 corners in the mech's local frame, as posed now.
+static func _box_corners(cs: CollisionShape3D) -> PackedVector3Array:
+	var h := (cs.shape as BoxShape3D).size * 0.5
+	var out := PackedVector3Array()
+	for x: float in [-1.0, 1.0]:
+		for y: float in [-1.0, 1.0]:
+			for z: float in [-1.0, 1.0]:
+				out.append(cs.transform * Vector3(h.x * x, h.y * y, h.z * z))
+	return out
+
+
+## Every shell box onto its part's node as the rig poses it now (the walking body's lean / sway / bob, the Wasp's bank
+## and fan tilt, the head): each box rides its part, so it needs no room for the pose. MechRig calls it after every pose,
+## the controller before every step. A box whose node is not there (no rig, a model being rebuilt) keeps its transform.
+func pose_shell() -> void:
+	if not PerfProbe.on:
+		_pose_shell_run()
+		return
+	var t0 := Time.get_ticks_usec()
+	_pose_shell_run()
+	PerfProbe.add("tf.shell_repose", Time.get_ticks_usec() - t0)
+
+
+## (PerfProbe-timed by the wrapper above.)
+func _pose_shell_run() -> void:
+	var rig := get_node_or_null("Rig") as MechRig
+	if rig == null or rig.model == null:
+		return
+	# Touching something (the last step's contacts, the owner's body only): a box whose new pose would sink deeper into
+	# the world than it is (POSE_SINK) keeps its last one. Re-posing it into a wall would have the physics push the whole body out of it, so a
+	# pose change (the Wasp's pitch as it stops against a wall, a walker's sway) would shove the mech back and forth.
+	var sq: PhysicsShapeQueryParameters3D = null
+	var space: PhysicsDirectSpaceState3D = null
+	if not puppet and is_inside_tree() and get_slide_collision_count() > 0:
+		space = get_world_3d().direct_space_state
+		sq = PhysicsShapeQueryParameters3D.new()
+		sq.exclude = [get_rid()]
+		sq.collision_mask = collision_mask
+		sq.margin = 0.0
+	for e: Array in _path:
+		if e.size() < 6:
+			continue
+		var node: Node3D = e[5] if is_instance_valid(e[5]) else null   # a rebuilt model frees the old nodes
+		if node == null or not rig.model.is_ancestor_of(node):
+			node = rig.model.get_node_or_null(NodePath(str(e[3]))) as Node3D
+			e[5] = node
+			if node == null:
+				continue
+		var cs := e[0] as CollisionShape3D
+		var xf := MechFit.piece_xf(MechFit.rel(node, self), e[4]) * Transform3D(Basis.IDENTITY, cs.get_meta(BOX_OFF))
+		if sq != null and not xf.is_equal_approx(cs.transform):
+			sq.shape = cs.shape
+			sq.transform = global_transform * xf
+			var deeper := _depth(space, sq)
+			if deeper > POSE_SINK:
+				sq.transform = global_transform * cs.transform
+				if deeper > _depth(space, sq) + POSE_SINK:
+					continue   # the pose would sink it deeper into what it touches: it stays
+		cs.transform = xf
+
+
+## The deepest contact of query `sq`'s shape where it stands (m; 0 clear or touching).
+static func _depth(space: PhysicsDirectSpaceState3D, sq: PhysicsShapeQueryParameters3D) -> float:
+	var out := 0.0
+	var pts := space.collide_shape(sq, 8)
+	for i in range(0, pts.size() - 1, 2):
+		out = maxf(out, pts[i].distance_to(pts[i + 1]))
+	return out
+
+
+## How far the live shell reaches from the up axis along world direction `dir` (m; the capsule's radius at least).
+func _reach_along(dir: Vector3) -> float:
+	var cap := _capsule_shape()
+	var out := cap.radius if cap != null else 0.0
+	var d := global_basis.inverse() * dir
+	d.y = 0.0
+	if d.length_squared() < 1e-8:
+		return out
+	d = d.normalized()
+	for p: Array in _path:
+		for q in _box_corners(p[0] as CollisionShape3D):
+			out = maxf(out, q.dot(d))
+	return out
 
 
 func up() -> Vector3:
@@ -257,6 +533,8 @@ func grounded() -> bool:
 
 
 func _physics_process(delta: float) -> void:
+	_shell_sync()
+	pose_shell()
 	if puppet:
 		return   # another machine's mech: posed from its snapshots, never simulated here
 	if PerfProbe.on:   # bench instrumentation (tests/bench_bot_perf.gd), off in play
@@ -320,15 +598,75 @@ func step(delta: float) -> void:
 	var want := flat
 	var p0 := global_position
 	var vs0 := velocity.dot(u)
-	move_and_slide()
+	if PerfProbe.on:
+		var _ms0 := Time.get_ticks_usec()
+		move_and_slide()
+		PerfProbe.add("tf.move_and_slide", Time.get_ticks_usec() - _ms0)
+	else:
+		move_and_slide()
 	var moved := global_position - p0
 	_reconcile(u, moved, delta)
 	_climbing = _step_up(u, want, delta)
 	_unstick(u, vs0, moved, delta)
+	_floor_guard(u, want * delta, delta)
 	_stuck_guard(u, wish if on_ground else Vector3.ZERO, global_position - p0, delta)
+	_floor_guard(u)   # the stuck nudges recover through move_and_collide too
 	velocity = velocity.limit_length(MAX_SPEED)
 	_update_heat(delta)
 	_check_landing(u)
+
+
+## Never below the floor it stands on (tests/test_mech_floor_guard.gd; the collision survey's arcades, seed 9 deck 2, under
+## Jolt + the tight fit): a shell box pressed into something overhead (placed under a slab lower than the body, anything
+## pushing from above) has the physics' depenetration push the whole body DOWN, through the floor into the deck slab,
+## where it stays "on the floor" (Jolt and GodotPhysics alike). After a grounded step a ray down the capsule's axis (from
+## FLOOR_LOOK over the feet) finds the floor's top there: feet under it by more than the capsule's seat on that slope
+## (r x (1 / cos - 1)) + SINK_SLACK go back up onto it, when the capsule fits there. Held up there the shell is back in
+## what pressed it and move_and_slide makes no headway (a "ceiling" each step), so the step's wanted move `walk` is made
+## by hand when it leads into no shape the body is not already in, and no deeper (_slides_out): it walks out from under.
+func _floor_guard(u: Vector3, walk: Vector3 = Vector3.ZERO, delta: float = 0.0) -> void:
+	var cap := _capsule_shape()
+	if cap == null or not grounded() or not is_inside_tree():
+		return
+	var space := get_world_3d().direct_space_state
+	var q := PhysicsRayQueryParameters3D.create(global_position + u * minf(FLOOR_LOOK, cap.height - cap.radius), global_position)
+	q.exclude = [get_rid()]
+	q.collision_mask = collision_mask
+	var hit := space.intersect_ray(q)
+	if hit.is_empty():
+		return
+	var c := (hit["normal"] as Vector3).dot(u)
+	if c < cos(floor_max_angle):
+		return   # not a floor there (a face, an edge)
+	var sink := ((hit["position"] as Vector3) - global_position).dot(u) - cap.radius * (1.0 / c - 1.0)
+	if sink <= SINK_SLACK:
+		return
+	var sq := PhysicsShapeQueryParameters3D.new()
+	sq.shape = cap
+	sq.transform = global_transform.translated(u * sink) * Transform3D(Basis.IDENTITY, Vector3(0, cap.height * 0.5, 0))
+	sq.exclude = [get_rid()]
+	sq.collision_mask = collision_mask
+	sq.margin = 0.0
+	if _depth(space, sq) > SINK_SLACK:
+		return   # the capsule does not fit up there
+	global_position += u * sink
+	velocity -= u * minf(velocity.dot(u), 0.0)
+	var flat := walk - u * walk.dot(u)
+	if delta > 0.0 and flat.length_squared() > 1e-8 and _slides_out(flat, u * SLIDE_LIFT):
+		global_position += flat
+		velocity += flat / delta - (velocity - u * velocity.dot(u))   # keep the walking speed (move_and_slide zeroed it)
+
+
+## The body moved by `motion` (both tested raised by `lift`, clear of the floor it stands on) overlaps no collision SHAPE
+## it does not overlap now, and no deeper: it slides out of what it is caught in, never into anything else. Shapes, not
+## bodies: a deck's district collision is one body.
+func _slides_out(motion: Vector3, lift: Vector3) -> bool:
+	var now := _overlap(lift)
+	var then := _overlap(lift + motion)
+	for k: String in then["shapes"]:
+		if not k in now["shapes"]:
+			return false
+	return float(then["depth"]) <= float(now["depth"]) + 0.01
 
 
 ## Velocity along local up must match the motion move_and_slide achieved. In grounded mode Godot only clears velocity on
@@ -413,28 +751,32 @@ func _slides_free(motion: Vector3) -> bool:
 	return float(then["depth"]) <= float(now["depth"]) + 0.01
 
 
-## What the capsule overlaps moved by `offset`: {ids: collider instance ids, depth: the deepest contact, m}.
+## What the body (the capsule and every live body box) overlaps moved by `offset`: {ids: collider instance ids, shapes: "rid:shape" keys, depth: the
+## deepest contact, m}.
 func _overlap(offset: Vector3) -> Dictionary:
-	var out := {"ids": [], "depth": 0.0}
+	var out := {"ids": [], "shapes": [], "depth": 0.0}
 	var space := get_world_3d().direct_space_state if is_inside_tree() else null
-	var node: CollisionShape3D = null
-	for c in get_children():
-		if c is CollisionShape3D and (c as CollisionShape3D).shape is CapsuleShape3D:
-			node = c
-			break
-	if space == null or node == null:
+	if space == null:
 		return out
-	var q := PhysicsShapeQueryParameters3D.new()
-	q.shape = node.shape
-	q.transform = Transform3D(global_basis, global_position + offset) * node.transform
-	q.exclude = [get_rid()]
-	q.collision_mask = collision_mask
-	q.margin = 0.0
-	for hit: Dictionary in space.intersect_shape(q, 16):
-		out["ids"].append(int(hit["collider_id"]))
-	var pts := space.collide_shape(q, 32)
-	for i in range(0, pts.size() - 1, 2):
-		out["depth"] = maxf(float(out["depth"]), pts[i].distance_to(pts[i + 1]))
+	for c in get_children():
+		var node := c as CollisionShape3D
+		if node == null or node.shape == null or node.disabled:
+			continue
+		var q := PhysicsShapeQueryParameters3D.new()
+		q.shape = node.shape
+		q.transform = Transform3D(global_basis, global_position + offset) * node.transform
+		q.exclude = [get_rid()]
+		q.collision_mask = collision_mask
+		q.margin = 0.0
+		for hit: Dictionary in space.intersect_shape(q, 16):
+			if not int(hit["collider_id"]) in out["ids"]:
+				out["ids"].append(int(hit["collider_id"]))
+			var key := "%d:%d" % [(hit["rid"] as RID).get_id(), int(hit["shape"])]
+			if not key in out["shapes"]:
+				out["shapes"].append(key)
+		var pts := space.collide_shape(q, 32)
+		for i in range(0, pts.size() - 1, 2):
+			out["depth"] = maxf(float(out["depth"]), pts[i].distance_to(pts[i + 1]))
 	return out
 
 
@@ -453,6 +795,16 @@ func _overlap(offset: Vector3) -> Dictionary:
 ## starts over (so attempts are STUCK_TIME apart: the cooldown); after STUCK_TRIES attempts in one push it gives up
 ## quietly until the input is released or the body moves freely again.
 func _stuck_guard(u: Vector3, wish: Vector3, moved: Vector3, delta: float) -> void:
+	if not PerfProbe.on:
+		_stuck_guard_run(u, wish, moved, delta)
+		return
+	var t0 := Time.get_ticks_usec()
+	_stuck_guard_run(u, wish, moved, delta)
+	PerfProbe.add("tf.stuck_guard", Time.get_ticks_usec() - t0)
+
+
+## (PerfProbe-timed by the wrapper above.)
+func _stuck_guard_run(u: Vector3, wish: Vector3, moved: Vector3, delta: float) -> void:
 	if delta <= 0.0 or shutdown or wish.length() < 0.1:
 		_stuck_t = 0.0
 		_stuck_tries = 0
@@ -469,8 +821,13 @@ func _stuck_guard(u: Vector3, wish: Vector3, moved: Vector3, delta: float) -> vo
 	var floor_cos := cos(floor_max_angle)
 	# The faces touched over the whole slow stretch (move_and_slide often reports one face per step, alternating between
 	# the two sides of a V), merged when within ~8 deg.
+	var faces: Array[Vector3] = []
 	for i in get_slide_collision_count():
-		var n := get_slide_collision(i).get_normal()
+		faces.append(get_slide_collision(i).get_normal())
+	if hover_mode and _climb_capped:
+		faces.append(-u)   # held HEAD_MARGIN under the slab by the climb's ease: the slab counts as touched
+	for n0 in faces:
+		var n := n0
 		if n.dot(u) >= floor_cos:
 			continue   # a floor
 		if not hover_mode:
@@ -641,7 +998,7 @@ func ground_distance(max_dist: float = 200.0, from: Variant = null) -> float:
 	sq.motion = -u * (max_dist + 0.2)
 	sq.exclude = [get_rid()]
 	sq.collision_mask = collision_mask
-	var res := space.cast_motion(sq)
+	var res := SafeCast.cast_motion(space, sq)
 	if res.is_empty() or float(res[0]) >= 1.0:
 		return max_dist
 	return maxf(float(res[0]) * (max_dist + 0.2) - 0.2, 0.0)
@@ -650,8 +1007,19 @@ func ground_distance(max_dist: float = 200.0, from: Variant = null) -> float:
 ## The nearest touchdown distance (ground_distance) under the feet and under where the mech will be along `ahead` (its
 ## ground-plane velocity x the look-ahead time): a lower roof it is about to pass over counts before it is underneath.
 ## The look-ahead stops at a wall in the way (swept at the probe's height), so it never probes from inside a building.
+## A body box that would land first (a pod or a stance knee over a roof edge the capsule misses) counts from here.
 func landing_distance(max_dist: float, ahead: Vector3 = Vector3.ZERO) -> float:
-	var d := ground_distance(max_dist)
+	if not PerfProbe.on:
+		return landing_distance_run(max_dist, ahead)
+	var t0 := Time.get_ticks_usec()
+	var _ret := landing_distance_run(max_dist, ahead)
+	PerfProbe.add("tf.landing", Time.get_ticks_usec() - t0)
+	return _ret
+
+
+## (PerfProbe-timed by the wrapper above.)
+func landing_distance_run(max_dist: float, ahead: Vector3 = Vector3.ZERO) -> float:
+	var d := minf(ground_distance(max_dist), _boxes_free(_floors, -up(), max_dist))
 	var probe := _landing_probe()
 	if ahead.length() < 1.0 or probe == null or not is_inside_tree():
 		return d
@@ -663,10 +1031,23 @@ func landing_distance(max_dist: float, ahead: Vector3 = Vector3.ZERO) -> float:
 	sq.motion = ahead
 	sq.exclude = [get_rid()]
 	sq.collision_mask = collision_mask
-	var res := space.cast_motion(sq)
+	var res := SafeCast.cast_motion(space, sq)
 	var reach := ahead * (float(res[0]) if not res.is_empty() else 1.0)
 	for k in [1.0 / 3.0, 2.0 / 3.0, 1.0]:
 		d = minf(d, ground_distance(max_dist, global_position + reach * k))
+	# The body boxes along the look-ahead too (each stopped at a wall in its own way): a hull box catching a lower roof's
+	# edge the capsule has not reached yet is a touchdown.
+	for e: Array in _floors:
+		var cs := e[0] as CollisionShape3D
+		if cs.disabled:
+			continue
+		var xf := global_transform * cs.transform
+		sq.shape = e[2]
+		sq.transform = xf
+		res = SafeCast.cast_motion(space, sq)
+		var r := ahead * (float(res[0]) if not res.is_empty() else 1.0)
+		for k in [1.0 / 3.0, 2.0 / 3.0, 1.0]:
+			d = minf(d, _boxes_free([e], -u, max_dist, r * k))
 	return d
 
 
@@ -682,17 +1063,31 @@ func _landing_probe() -> SphereShape3D:
 
 ## After a blocked move: if what blocked it is an edge within max_step_up of the feet, rise and retry. True if it did.
 func _step_up(u: Vector3, want: Vector3, delta: float) -> bool:
+	if not PerfProbe.on:
+		return _step_up_run(u, want, delta)
+	var t0 := Time.get_ticks_usec()
+	var _ret := _step_up_run(u, want, delta)
+	PerfProbe.add("tf.step_up", Time.get_ticks_usec() - t0)
+	return _ret
+
+
+## (PerfProbe-timed by the wrapper above.)
+func _step_up_run(u: Vector3, want: Vector3, delta: float) -> bool:
 	if max_step_up <= 0.0 or want.length() < 0.2:
 		return false
 	var dir := want.normalized()
 	var floor_cos := cos(floor_max_angle)
 	var low_edge := false
+	var cap := _capsule_shape()
 	for i in get_slide_collision_count():
 		var c := get_slide_collision(i)
 		var n := c.get_normal()
 		if n.dot(u) >= floor_cos or n.dot(dir) > -0.1:
 			continue   # a floor, or not in the way
-		var h := (c.get_position() - global_position).dot(u)
+		var mine := c.get_local_shape() as CollisionShape3D
+		if cap == null or mine == null or mine.shape != cap:
+			return false   # a shell box (a rigid part) in the way: a wall to the body
+		var h := _edge_height(u, n, cap.radius)
 		if h > max_step_up:
 			return false   # a wall
 		if h > 0.02:
@@ -705,6 +1100,31 @@ func _step_up(u: Vector3, want: Vector3, delta: float) -> bool:
 	move_and_collide(want * delta)
 	velocity = want
 	return true
+
+
+## The height over the feet of the top of what the capsule touches with contact normal `n` (m): a ray straight down just
+## past the contact (the capsule of radius `r` touches it r x |n in the floor plane| out from its axis), from just over
+## the step height; over max_step_up when that ray starts inside it (a wall), 0 when it meets nothing walkable (no edge).
+## Measured, not read off the contact point: Jolt reports a capsule's contact point elsewhere than at the edge.
+func _edge_height(u: Vector3, n: Vector3, r: float) -> float:
+	var nf := n - u * n.dot(u)
+	var space := get_world_3d().direct_space_state if is_inside_tree() else null
+	if space == null or nf.length_squared() < 1e-6:
+		return 0.0
+	var at := global_position - nf.normalized() * (r * nf.length() + 0.1)
+	var top := max_step_up + 0.05
+	var q := PhysicsRayQueryParameters3D.create(at + u * top, at - u * 0.05)
+	q.exclude = [get_rid()]
+	q.collision_mask = collision_mask
+	q.hit_from_inside = true
+	var hit := space.intersect_ray(q)
+	if hit.is_empty():
+		return 0.0
+	if (hit["normal"] as Vector3).length_squared() < 1e-6:
+		return top + 1.0   # the ray starts inside it: taller than a step
+	if (hit["normal"] as Vector3).dot(u) < cos(floor_max_angle):
+		return 0.0   # nothing to stand on there
+	return ((hit["position"] as Vector3) - global_position).dot(u)
 
 
 # --- Hover branch (hover_mode: the Wasp; see the header) ---------------------------------------------------------
@@ -737,24 +1157,122 @@ func in_zone_height() -> bool:
 	return altitude() <= ZONE_ALT
 
 
-## Hook (every chassis): metres of free air above the capsule's top, up to the slab of the deck above or the roof of an
-## opening (the capsule's top swept up); HEADROOM_MAX in the open. A physics query: works on puppets.
+## Hook (every chassis): metres the whole body can rise before it touches anything, up to the slab of the deck above or
+## the roof of an opening (the capsule's top swept up, then every body box that has nothing over it: a fan under a beam
+## counts); about the free air over body_top() under a flat slab; HEADROOM_MAX in the open. A physics query: works on
+## puppets.
 func headroom() -> float:
+	if not PerfProbe.on:
+		return headroom_run()
+	var t0 := Time.get_ticks_usec()
+	var _ret := headroom_run()
+	PerfProbe.add("tf.headroom", Time.get_ticks_usec() - t0)
+	return _ret
+
+
+## (PerfProbe-timed by the wrapper above.)
+func headroom_run() -> float:
 	var cap := _capsule_shape()
 	var probe := _landing_probe()
 	if cap == null or probe == null or not is_inside_tree():
 		return HEADROOM_MAX
 	var d := _cast(probe, global_position + up() * (cap.height - cap.radius), up(), HEADROOM_MAX)
-	if d >= HEADROOM_MAX:
-		return HEADROOM_MAX
-	return maxf(d - (cap.radius - probe.radius), 0.0)
+	d = HEADROOM_MAX if d >= HEADROOM_MAX else maxf(d - (cap.radius - probe.radius), 0.0)
+	return _boxes_free(_roof, up(), d)
 
 
-## How far `shape` (unrotated) moves from `from` along `motion` before it touches anything (excluding this body), the
-## motion's full length when nothing is in the way. Refined (a single cast_motion is only good to about 1/256 of its
-## length: ~1.7 m over a 400 m probe): each pass re-casts from the last safe point across the uncertain span, until
-## that span is under SWEEP_FINE.
-func _sweep(shape: Shape3D, from: Vector3, motion: Vector3) -> float:
+## How far every live box of `boxes` moves along unit `dir` before one touches anything, at most `limit` (refined:
+## _sweep); `limit` itself when none does. `limit` HEADROOM_MAX (the open) sweeps HEADROOM_LOOK and keeps HEADROOM_MAX when
+## nothing is met. Long sweeps go in CAST_CHUNK steps; only the box that may be first is refined. `offset`: the boxes
+## swept from the body moved by it (the landing look-ahead).
+func _boxes_free(boxes: Array, dir: Vector3, limit: float, offset: Vector3 = Vector3.ZERO) -> float:
+	var space := get_world_3d().direct_space_state if is_inside_tree() else null
+	if space == null or boxes.is_empty() or limit <= 0.0:
+		return limit
+	var length := HEADROOM_LOOK if limit >= HEADROOM_MAX else limit
+	var sq := PhysicsShapeQueryParameters3D.new()
+	sq.exclude = [get_rid()]
+	sq.collision_mask = collision_mask
+	var hits := []   # [box, coarse safe distance, coarse unsafe distance]
+	var first := INF
+	for e: Array in boxes:
+		var cs := e[0] as CollisionShape3D
+		if cs.disabled:
+			continue
+		var xf := (global_transform * cs.transform).translated(offset)
+		sq.shape = e[2]   # the up / down probe: a box grazing a wall beside it is not blocked
+		var start := 0.0
+		while start < length - 1e-4:
+			var span := minf(CAST_CHUNK, length - start)
+			sq.transform = Transform3D(xf.basis, xf.origin + dir * start)
+			sq.motion = dir * span
+			var res := SafeCast.cast_motion(space, sq)
+			if not res.is_empty() and float(res[0]) < 1.0:
+				hits.append([e, start + float(res[0]) * span, start + float(res[1]) * span])
+				first = minf(first, start + float(res[1]) * span)
+				break
+			start += span
+	var best := length
+	for hit: Array in hits:
+		if float(hit[1]) > first:
+			continue   # another box meets something before this one can
+		var e: Array = hit[0]
+		var xf := (global_transform * (e[0] as CollisionShape3D).transform).translated(offset)
+		var a := maxf(float(hit[1]) - SWEEP_FINE, 0.0)
+		var span := float(hit[2]) - a + SWEEP_FINE
+		best = minf(best, a + _sweep(e[2], xf.origin + dir * a, dir * span, xf.basis))
+	if best >= length - 1e-4:
+		return limit
+	return maxf(best, 0.0)
+
+
+## Hook (every chassis): metres from the floor of the deck it is in up to the feet (a roof, a ramp or a shaft's depth
+## under it do not count, unlike altitude()); the hover hold's reference (_level). Pure geometry, no physics query.
+func deck_height() -> float:
+	return _level(global_position) - _floor_level(global_position)
+
+
+## Hover hook: the set height the hold keeps with no climb input, in m above the floor of the deck it is in (deck_height's
+## reference); only climb_input changes it. Not set yet (landed, climbing, just placed): deck_height() now.
+func set_height() -> float:
+	if _hold_free or _landed or not hover_mode:
+		return deck_height()
+	return _hold - _floor_level(global_position)
+
+
+## The level of `p`: m along local up from a fixed reference, the same on every deck, so a set height kept as a level
+## re-bases itself when the body changes deck (no jump). In a CityStack (a ring world with a node in group "city_stack":
+## the mission) the height above the LOWEST deck's floor (CityStack.height_above_bottom, the shared axis); in a ring world
+## without one (a lab, a one-district drive) the height above the ring's floor; in a flat world (ring == null: tests,
+## labs) the global y, the floor at y 0.
+func _level(p: Vector3) -> float:
+	if ring == null:
+		return p.y
+	var st := _stack()
+	return st.height_above_bottom(p) if st != null else ring.height(p)
+
+
+## The level (_level) of the floor of the deck `p` is in: in a stack, deck k's floor (SectionPlan.deck_offset(k).y, k =
+## CityStack.deck_at(p): a point up to FOOT_SLACK under a floor still counts as on it), else 0. The decks are concentric
+## floors of the ring, so this is exact (no physics: a roof, a ramp or a hole is never taken for the floor).
+func _floor_level(p: Vector3) -> float:
+	var st := _stack() if ring != null else null
+	return st.section.deck_offset(st.deck_at(p)).y if st != null else 0.0
+
+
+## The mission's CityStack (group "city_stack"), once built; null in other worlds.
+func _stack() -> CityStack:
+	if not is_inside_tree():
+		return null
+	var st := get_tree().get_first_node_in_group("city_stack") as CityStack
+	return st if st != null and st.section != null and not st.decks.is_empty() else null
+
+
+## How far `shape` (turned by `basis`, unrotated by default) moves from `from` along `motion` before it touches anything
+## (excluding this body), the motion's full length when nothing is in the way. Refined (a single cast_motion is only
+## good to about 1/256 of its length: ~1.7 m over a 400 m probe): each pass re-casts from the last safe point across the
+## uncertain span, until that span is under SWEEP_FINE.
+func _sweep(shape: Shape3D, from: Vector3, motion: Vector3, basis: Basis = Basis.IDENTITY) -> float:
 	var total := motion.length()
 	var space := get_world_3d().direct_space_state if is_inside_tree() else null
 	if space == null or total < 1e-6:
@@ -767,9 +1285,9 @@ func _sweep(shape: Shape3D, from: Vector3, motion: Vector3) -> float:
 	var start := 0.0
 	var span := total
 	for i in 6:
-		sq.transform = Transform3D(Basis.IDENTITY, from + dir * start)
+		sq.transform = Transform3D(basis, from + dir * start)
 		sq.motion = dir * span
-		var res := space.cast_motion(sq)
+		var res := SafeCast.cast_motion(space, sq)
 		if res.is_empty() or float(res[0]) >= 1.0:
 			return total if i == 0 else start + span
 		var safe := float(res[0]) * span
@@ -814,6 +1332,8 @@ func _cast(shape: SphereShape3D, center: Vector3, dir: Vector3, length: float) -
 	var a := maxf(x - CAST_CHECK, 0.0)
 	var span := x - a + 0.3
 	var x2 := _sweep(shape, center + dir * a, dir * span)
+	if x2 < span - 1e-4:   # the centre ray's contact bounds it (a small probe's sweep may overshoot ~0.2 m)
+		return minf(a + x2, x)
 	return a + x2 if x2 < span - 1e-4 else x
 
 
@@ -826,6 +1346,7 @@ func set_landed(on: bool) -> void:
 	_settle = on   # a spawn / redeploy point may stand above the floor (the entry bay's slots: ~2.6 m): settle onto it
 	_was_grounded = on
 	_hold_free = true
+	_takeoff = false
 
 
 func _capsule_shape() -> CapsuleShape3D:
@@ -854,11 +1375,17 @@ func _step_hover(delta: float) -> void:
 	if _landed and fly and climb_input > 0.0:
 		_landed = false   # lift off
 		_hold_free = true
+		_takeoff = true
 	if _landed:
 		# On its legs: pressed onto the floor, no translation. The floor gone from under it: it flies on (or falls).
 		floor_snap_length = LANDED_SNAP
 		velocity = -u * LANDED_PRESS
-		move_and_slide()
+		if PerfProbe.on:
+			var _ms0 := Time.get_ticks_usec()
+			move_and_slide()
+			PerfProbe.add("tf.move_and_slide", Time.get_ticks_usec() - _ms0)
+		else:
+			move_and_slide()
 		velocity = Vector3.ZERO
 		var reach := SETTLE_DROP if _settle else LANDED_SNAP
 		_settle = false
@@ -887,6 +1414,7 @@ func _step_hover(delta: float) -> void:
 			flat = flat.move_toward(wish * top, accel * delta)
 		else:
 			flat = flat.move_toward(Vector3.ZERO, (hover_drag * flat.length() + hover_brake) * delta)
+		_climb_capped = false
 		vs = move_toward(vs, _wanted_climb(u, flat, vs, wish * top), climb_accel * delta)
 	else:
 		# Fans stopped (shut down, a dead fan): it falls under gravity, its drift easing off.
@@ -896,15 +1424,22 @@ func _step_hover(delta: float) -> void:
 	velocity = flat + u * vs
 	var p0 := global_position
 	var vs0 := vs
-	move_and_slide()
+	if PerfProbe.on:
+		var _ms0 := Time.get_ticks_usec()
+		move_and_slide()
+		PerfProbe.add("tf.move_and_slide", Time.get_ticks_usec() - _ms0)
+	else:
+		move_and_slide()
 	var moved := global_position - p0
 	_reconcile(u, moved, delta)
 	_unstick(u, vs0, moved, delta)
 	_stuck_guard(u, push, global_position - p0, delta)
 	velocity = velocity.limit_length(MAX_SPEED)
-	# Touchdown on a walkable floor: descending, falling, or an impact. Skimming a floor in flight does not land it.
+	# Touchdown on a walkable floor: falling (wherever it comes to rest), or descending / an impact in flight on its soles
+	# (_soles_down: the floor met within SOLE_BAND of the feet: the legs, the chin; a fan or the hull deck on a roof edge
+	# beside it does not land a flying body: it slides off or the pilot moves). Skimming a floor in flight does not land it.
 	# Falling and wedged on edges it cannot stand on as a floor, the nudge spent (_unstick holds it at rest): it sits there.
-	if (is_on_floor() and (not fly or climb_input < 0.0 or vs0 < -safe_land_speed)) \
+	if (is_on_floor() and not fly) or (_soles_down(u) and (climb_input < 0.0 or vs0 < -safe_land_speed)) \
 			or (not fly and _wedge_t >= WEDGE_TIME and _wedge_nudge >= WEDGE_NUDGE_MAX):
 		_landed = true
 		velocity = Vector3.ZERO
@@ -912,6 +1447,19 @@ func _step_hover(delta: float) -> void:
 		_wedge_nudge = 0.0
 	_update_heat(delta)
 	_check_landing(u)
+
+
+## Hover: on a walkable floor this step, met within SOLE_BAND of the feet (the soles, the dangling legs, the chin): a
+## floor under a fan or the hull deck alone (a roof edge beside it) is not a landing.
+func _soles_down(u: Vector3) -> bool:
+	if not is_on_floor():
+		return false
+	var floor_cos := cos(floor_max_angle)
+	for i in get_slide_collision_count():
+		var c := get_slide_collision(i)
+		if c.get_normal().dot(u) >= floor_cos and (c.get_position() - global_position).dot(u) <= SOLE_BAND:
+			return true
+	return false
 
 
 ## The vertical speed a flying hover body wants now: the pilot's climb / descend, else the height hold (see the header).
@@ -923,25 +1471,60 @@ func _wanted_climb(u: Vector3, flat: Vector3, vs: float, wish: Vector3 = Vector3
 		var want := clampf(climb_input, -1.0, 1.0) * climb_rate
 		if want < 0.0 and alt < INF:
 			want *= clampf(alt / LAND_EASE, LAND_SLOW, 1.0)   # a gentle touchdown
+		elif want > 0.0 and room < HEADROOM_MAX:   # eases to a stop HEAD_MARGIN under the slab (no bump)
+			var cap_v := sqrt(2.0 * climb_accel * HOLD_BRAKE * maxf(room - HEAD_MARGIN, 0.0))
+			_climb_capped = cap_v < want
+			want = minf(want, cap_v)
 		return want
-	if alt == INF:
-		_hold_free = true   # nothing under it in range: keep its height; the hold is taken when a surface shows
-		return 0.0
+	var lvl := _level(global_position)
+	# Feet levels under the slab above (open sky: none): HEAD_MARGIN under it, and the camera's room under it (the slab
+	# taken at room over the body's top).
+	var head := lvl + room - HEAD_MARGIN
+	var cam := minf(lvl + room + _live_top() - cam_room, head)
+	var surf_min := lvl - alt + hover_height if alt < INF else -INF   # hover_height over the surface under / ahead
 	if _hold_free:
 		_hold_free = false
-		_hold = alt + vs * absf(vs) / (2.0 * maxf(climb_accel, 0.1))   # where braking now stops it
-	_hold = maxf(_hold, hover_height)
-	_hold = minf(_hold, alt + room - HEAD_MARGIN)   # never hold it into the slab above
-	var e := _hold - alt
+		_hold = lvl + vs * absf(vs) / (2.0 * maxf(climb_accel, 0.1))   # where braking now stops it
+		if _takeoff and _hold < surf_min:
+			_hold = _floor_level(global_position) + hover_height   # a take-off released low: hover_height
+		if room < HEADROOM_MAX:
+			_hold = minf(_hold, cam)   # released under the slab: the camera's room is the set height
+		_takeoff = false
+	var target := maxf(_hold, surf_min)
+	if room < HEADROOM_MAX:
+		target = minf(target, maxf(cam, minf(surf_min, head)))   # the camera's room, unless an obstacle needs more
+	var e := target - lvl
+	if e > 0.0 and surf_min > _hold:
+		# Rising over an obstacle: no gentle tail and braking at the full climb_accel at the last moment, so it is up
+		# before the edge (only hover_height over the roof is aimed for, not its set height above it).
+		return minf(climb_rate, sqrt(2.0 * climb_accel * e))
 	return signf(e) * minf(climb_rate, minf(absf(e) * HOLD_GAIN, sqrt(2.0 * climb_accel * HOLD_BRAKE * absf(e))))
 
 
-## Metres from the feet down to the highest surface under the capsule's footprint here and along `flat` x hover_ahead
-## (negative: a roof ahead above the feet); INF when none is within HOVER_PROBE. The look-ahead is swept from as high
-## as the deck above allows (HOVER_LOOK_UP at most) and stops at a wall, then probes down from three points along it.
-## `wish` (the wanted ground-plane velocity) stands in for `flat` when it is longer: pressed against a tall wall the body
+## Metres from the feet down to the highest surface the body has to clear, under the capsule's footprint here and along
+## `flat` x hover_ahead (negative: a roof ahead above the feet); INF when none is within HOVER_PROBE. Only what is in the
+## body's own way counts (W1.1, 2026-11-28; a door's lintel sticking out of the wall above the door used to catch the
+## old look-ahead's last drop and lift the Wasp into the wall for good):
+##  - the body's path: the capsule (at the probe's radius, its bottom BODY_LIFT over the feet) swept ahead at its own
+##    level; the surfaces under that path (probes down from three points along it) are kept hover_height under;
+##  - where that path is blocked (a building's face, a wall), the obstacle's top: swept ahead from as high as the deck
+##    above allows (HOVER_LOOK_UP at most); if that high sweep gets past the face, one probe down just inside it finds
+##    the top to clear. If the high sweep is blocked as soon (a wall up to the slab: a building's face that meets the
+##    ceiling, the wall above a door), climbing cannot clear it: nothing is added, so a ledge on a wall it flies into
+##    never sets the height (the pilot comes down to the opening; there is no automatic duck).
+## `wish` (the wanted ground-plane velocity) stands in for `flat` when it is longer: pressed against a wall the body
 ## barely moves, but it still looks over the wall it is trying to cross.
 func _surface_alt(u: Vector3, flat: Vector3, room: float, wish: Vector3 = Vector3.ZERO) -> float:
+	if not PerfProbe.on:
+		return _surface_alt_run(u, flat, room, wish)
+	var t0 := Time.get_ticks_usec()
+	var _ret := _surface_alt_run(u, flat, room, wish)
+	PerfProbe.add("tf.surface_alt", Time.get_ticks_usec() - t0)
+	return _ret
+
+
+## (PerfProbe-timed by the wrapper above.)
+func _surface_alt_run(u: Vector3, flat: Vector3, room: float, wish: Vector3 = Vector3.ZERO) -> float:
 	var d := _drop(global_position, HOVER_PROBE)
 	var best := d if d < HOVER_PROBE else INF
 	var ahead := (wish if wish.length() > flat.length() else flat) * hover_ahead
@@ -949,14 +1532,75 @@ func _surface_alt(u: Vector3, flat: Vector3, room: float, wish: Vector3 = Vector
 	var cap := _capsule_shape()
 	if ahead.length() < 1.0 or probe == null or cap == null or not is_inside_tree():
 		return best
-	var lift := clampf(cap.height + room - probe.radius - 0.3, probe.radius + 0.2, HOVER_LOOK_UP)
-	var reach := ahead.normalized() * _cast(probe, global_position + u * lift, ahead.normalized(), ahead.length())
-	var h0 := lift - probe.radius - 0.2   # _drop starts its sphere that far above `from`
+	var dir := ahead.normalized()
+	var free := _body_free(u, cap, probe.radius, ahead)
 	for k: float in [1.0 / 3.0, 2.0 / 3.0, 1.0]:
-		var dd := _drop(global_position + reach * k + u * h0, h0 + HOVER_PROBE)
-		if dd < h0 + HOVER_PROBE:
-			best = minf(best, dd - h0)
+		var dd := _drop(global_position + dir * free * k, HOVER_PROBE)
+		if dd < HOVER_PROBE:
+			best = minf(best, dd)
+	if free >= ahead.length() - 1e-3:
+		return best
+	var lift := clampf(_live_top() + room - probe.radius - 0.3, probe.radius + 0.2, HOVER_LOOK_UP)
+	# just inside the face the body meets (the shell's front may stand well ahead of the small capsule)
+	var into := free + maxf(probe.radius, _reach_along(dir)) + 0.3
+	if _cast(probe, global_position + u * lift, dir, into) < into - 1e-3:
+		return best   # a wall up to the slab: climbing would not clear it
+	var h0 := lift - probe.radius - 0.2   # _drop starts its sphere that far above `from`
+	var dd := _drop(global_position + dir * into + u * h0, h0 + HOVER_PROBE)
+	if dd < h0 + HOVER_PROBE:
+		best = minf(best, dd - h0)
 	return best
+
+
+## How far the body's path is free along `ahead` (its length when free): the capsule at radius `r` (the probe's), from
+## BODY_LIFT over the feet to just under the capsule's top, upright to local up, and every live body box (PATH_SHRINK
+## smaller a side), swept at the body's own level.
+func _body_free(u: Vector3, cap: CapsuleShape3D, r: float, ahead: Vector3) -> float:
+	if not PerfProbe.on:
+		return _body_free_run(u, cap, r, ahead)
+	var t0 := Time.get_ticks_usec()
+	var _ret := _body_free_run(u, cap, r, ahead)
+	PerfProbe.add("tf.body_free", Time.get_ticks_usec() - t0)
+	return _ret
+
+
+## (PerfProbe-timed by the wrapper above.)
+func _body_free_run(u: Vector3, cap: CapsuleShape3D, r: float, ahead: Vector3) -> float:
+	var free := _capsule_free(u, cap, r, ahead)
+	var space := get_world_3d().direct_space_state
+	var sq := PhysicsShapeQueryParameters3D.new()
+	sq.motion = ahead
+	sq.exclude = [get_rid()]
+	sq.collision_mask = collision_mask
+	for e: Array in _path:
+		var cs := e[0] as CollisionShape3D
+		sq.shape = e[1]
+		sq.transform = global_transform * cs.transform
+		var res := SafeCast.cast_motion(space, sq)
+		if not res.is_empty() and float(res[0]) < 1.0:
+			free = minf(free, float(res[0]) * ahead.length())
+	return free
+
+
+func _capsule_free(u: Vector3, cap: CapsuleShape3D, r: float, ahead: Vector3) -> float:
+	var space := get_world_3d().direct_space_state
+	var h := maxf(cap.height - (cap.radius - r) - BODY_LIFT, 2.0 * r + 0.01)
+	if _body_probe == null:
+		_body_probe = CapsuleShape3D.new()
+	_body_probe.radius = r
+	_body_probe.height = h
+	var f := forward() - u * forward().dot(u)
+	f = f.normalized() if f.length_squared() > 1e-8 else u.cross(Vector3.RIGHT).normalized()
+	var sq := PhysicsShapeQueryParameters3D.new()
+	sq.shape = _body_probe
+	sq.transform = Transform3D(Basis(f.cross(u), u, -f), global_position + u * (BODY_LIFT + h * 0.5))
+	sq.motion = ahead
+	sq.exclude = [get_rid()]
+	sq.collision_mask = collision_mask
+	var res := SafeCast.cast_motion(space, sq)
+	if res.is_empty() or float(res[0]) >= 1.0:
+		return ahead.length()
+	return float(res[0]) * ahead.length()
 
 
 ## Heat/s of a hover body's flight now (move_heat_rate): nothing landed, shut down or hovering in place; moving like a

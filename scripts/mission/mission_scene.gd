@@ -201,6 +201,8 @@ func _ready() -> void:
 	elif s.is_valid_int():
 		seed_value = int(s)
 	city_mode = MODE_STACK   # the only city
+	# W1.3: this played round's own log (user://logs/rounds; never under --run-test).
+	RoundLog.begin(seed_value, ("host" if sess.hosting else "client") if crewed else "solo")
 	var mode := city_mode
 	loading_screen.friendly_fire = friendly_fire
 	loading_screen.set_mission(seed_value, city_mode)
@@ -554,6 +556,7 @@ func _shot(path: String, after: float, thrust: bool = false) -> void:
 
 
 func _exit_tree() -> void:
+	RoundLog.end()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	if Audio != null and Audio.music != null:
 		Audio.music.set_ambience("off")

@@ -474,6 +474,10 @@ func _probe_seed7_abandoned_defend() -> void:
 	sdef["point"] = td.stack.mission.source_point(str(sdef["id"])) if td.stack.mission != null else {}
 	var order := {"wave": str(def_wave["id"]), "deck": def_deck, "source": str(sdef["id"]), "open_at": w.now, "max_units": 4}
 	EnemySpawner.spawn_wave(order, def_wave, sdef, {"stack": td.stack, "world": w, "squad": sq, "seed": 7, "crew": 1, "pool": pool, "skip_meshes": true})
+	# The director may already have released this group while MissionFlow ran (W1.7: staged in its source at the order,
+	# rolled out by MissionFlow at open_at); MissionFlow is paused here, so roll its staged units out as it would.
+	var woken := sq.roll_out_wave(str(def_wave["id"]))
+	print("[defend] %s from %s: %d staged units rolled out" % [def_wave["id"], sdef["id"], woken])
 
 	var relay_hits := [0]
 	var hit_by_garrison := [false]

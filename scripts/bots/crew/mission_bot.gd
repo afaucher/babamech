@@ -305,7 +305,9 @@ var _bay_cache: Dictionary = {}  ## door id + world -> its source_bay (static on
 ## does not pass (BotRoutePlanner.body_r + fit_body); a HOP-ONLY body (MechCatalog.bot_hop_height > 0) never glides and never
 ## climbs a roof above its hop (perches, PlayerBot's vantages: BotNavigator.drop_roofs_above); a slower turn stretches
 ## the stuck window (turning on the spot is not being stuck).
+var walk_r := 2.2
 var body_r := 2.2
+var body_h := 8.0
 var hop_only := false
 var local_side := LOCAL_SIDE
 var roomy := ROOMY
@@ -342,7 +344,7 @@ func net_fields() -> Dictionary:
 		"revives": Net.PRIVATE, "revive_declines": Net.PRIVATE, "revive_log": Net.PRIVATE, "_rv_peer": Net.PRIVATE,
 		"_rv_t": Net.PRIVATE, "_rv_spot": Net.PRIVATE, "_rv_skip": Net.PRIVATE, "_rv_seen": Net.PRIVATE,
 		"revive_self_skips": Net.PRIVATE, "aid": Net.LOCAL, "leash_t": Net.PRIVATE, "_dodge_seen": Net.PRIVATE, "_dodge_ok": Net.PRIVATE,
-		"body_r": Net.PRIVATE, "hop_only": Net.PRIVATE, "local_side": Net.PRIVATE, "roomy": Net.PRIVATE, "stuck_win": Net.PRIVATE, "veto_grow": Net.PRIVATE,
+		"walk_r": Net.PRIVATE, "body_r": Net.PRIVATE, "body_h": Net.PRIVATE, "hop_only": Net.PRIVATE, "local_side": Net.PRIVATE, "roomy": Net.PRIVATE, "stuck_win": Net.PRIVATE, "veto_grow": Net.PRIVATE,
 		"bay_phase": Net.PRIVATE, "bay_wait_t": Net.PRIVATE, "bay_out_t": Net.PRIVATE, "_bay_cache": Net.LOCAL,
 		"_bay_anchor": Net.PRIVATE, "_bay_stuck_t": Net.PRIVATE, "_bay_retarget_t": Net.PRIVATE, "_bay_side": Net.PRIVATE}
 
@@ -696,16 +698,20 @@ func _revive_near(k: int, rv: Dictionary) -> bool:
 	return true
 
 
-## The body's chassis (see CHASSIS above): the Strider leaves every value at its constant.
+## The body's chassis (see CHASSIS above): reads MechCatalog.body_box / body_reach via BotFit so routing matches the
+## full movement collider (tight-fit shell or body boxes), not just the walking capsule.
 func _load_chassis() -> void:
 	var cid := body_mech.chassis_id if body_mech != null else "strider"
 	var mv := MechCatalog.movement(cid, true)
-	body_r = float(mv["capsule_radius"])
+	walk_r = float(MechCatalog.walk_capsule(cid, true).x)
+	body_r = BotFit.radius_of(cid)
+	body_h = BotFit.height_of(cid)
 	hop_only = MechCatalog.bot_hop_height(cid) > 0.0
-	var extra := maxf(body_r - STRIDER_R, 0.0)
-	local_side = LOCAL_SIDE + extra
-	roomy = ROOMY + extra
-	veto_grow = VETO_GROW + extra
+	var walk_extra := maxf(walk_r - STRIDER_R, 0.0)
+	local_side = maxf(LOCAL_SIDE, body_r - 0.15)   # body_r already includes gait lean/sway margin; don't double-pad grid rays
+	# _roomy probes at 2.5 m (leg/kiosk height) and floor-cut vetoes guard the walking capsule.
+	roomy = ROOMY + walk_extra
+	veto_grow = VETO_GROW + walk_extra
 	stuck_win = STUCK_WIN * maxf(STRIDER_TURN / maxf(float(mv["turn_rate"]), 0.1), 1.0)
 
 
@@ -765,11 +771,11 @@ func _ready() -> void:
 			planner.body_r = body_r
 		planner.setup(drive.stack)
 		planner.no_drops = ramps_only
-		if wide or hop_only:
+		if (wide or hop_only) and not (body_mech != null and body_mech.hover_mode):
 			var fr := planner.fit_body(body_mech.get_world_3d().direct_space_state, body_r,
-				float(MechCatalog.movement(body_mech.chassis_id, true)["capsule_height"]), MechCatalog.bot_hop_height(body_mech.chassis_id) if hop_only and not hop_glides else 0.0)
-			FlowLog.say("bot fit", "%s (capsule %.1f m%s): %d road edges, %d ramp legs, %d glides left out (%d probes) %s" % [
-				body_mech.chassis_id, body_r, ", hop-only" if hop_only else "", int(fr["blocked"]), int(fr.get("ramps", 0)),
+				body_h, MechCatalog.bot_hop_height(body_mech.chassis_id) if hop_only and not hop_glides else 0.0)
+			FlowLog.say("bot fit", "%s (body r=%.1f h=%.1f m%s): %d road edges, %d ramp legs, %d glides left out (%d probes) %s" % [
+				body_mech.chassis_id, body_r, body_h, ", hop-only" if hop_only else "", int(fr["blocked"]), int(fr.get("ramps", 0)),
 				int(fr["glides"]), int(fr["probes"]), str(fr.get("where", []))])
 		if body_mech != null and body_mech.hover_mode:
 			hover_route = HoverRoute.new()
@@ -1280,7 +1286,7 @@ func _plan_local(k: int, goal: Dictionary, key: String, zone_key: String) -> boo
 				best = c
 		if best.x < 0 and dc <= fit_r:
 			var sf := p2.distance_to(want)
-			if sf < fit_score and _roomy(fl.call(c), st.deck_ring(k).up_at(fl.call(c)), body_r + FIT_PAD):
+			if sf < fit_score and _roomy(fl.call(c), st.deck_ring(k).up_at(fl.call(c)), walk_r + FIT_PAD):
 				fit_score = sf
 				fit = c
 		var fa: Vector3 = fl.call(c)
@@ -1738,19 +1744,28 @@ func _street_floor(k: int, p2: Vector2) -> Variant:
 	if h.is_empty() or (h["normal"] as Vector3).dot(up) <= 0.8 or ((h["position"] as Vector3) - base).dot(up) >= 1.2:
 		return null
 	var f: Vector3 = h["position"]
-	var q2 := PhysicsRayQueryParameters3D.create(f + up * 0.5, f + up * 7.5)
+	var q2 := PhysicsRayQueryParameters3D.create(f + up * 0.5, f + up * maxf(body_h - 0.5, 7.5))
 	q2.exclude = [mech.get_rid()]
 	q2.hit_from_inside = true
 	return f if space.intersect_ray(q2).is_empty() else null
 
 
-## A mech can walk straight from floor point a to b: rays at 2.5 and 5.5 m, in the middle and LOCAL_SIDE to each side
-## (a mech's width: a doorway slit isn't a way), all clear.
+## A mech can walk straight from floor point a to b: rays at 2.5 m (leg/walk_capsule width), 5.5 m and near body_h
+## (upper-body width: local_side), in the middle and to each side, all clear.
 func _walk_clear(a: Vector3, b: Vector3, up: Vector3) -> bool:
 	var space := body_mech.get_world_3d().direct_space_state
-	var side := (b - a).cross(up).normalized() * local_side
-	for hh: float in [2.5, 5.5]:
-		for off: Vector3 in [Vector3.ZERO, side, -side]:
+	var side_dir := (b - a).cross(up).normalized()
+	var low_side := side_dir * (LOCAL_SIDE + maxf(walk_r - STRIDER_R, 0.0))
+	var high_side := side_dir * local_side
+	var hs: Array[float] = [2.5, 5.5]
+	if body_h > 8.5:
+		hs.append(minf(body_h - 0.5, 11.0))
+	for hh: float in hs:
+		var offs: Array[Vector3] = [Vector3.ZERO]
+		if hh <= 8.5:
+			var side := low_side if hh < 4.0 else high_side
+			offs = [Vector3.ZERO, side, -side]
+		for off: Vector3 in offs:
 			var q := PhysicsRayQueryParameters3D.create(a + up * hh + off, b + up * hh + off)
 			q.exclude = [body_mech.get_rid()]
 			q.hit_from_inside = true

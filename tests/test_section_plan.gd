@@ -157,33 +157,39 @@ func _hop_path(plan: SectionPlan, tag: String) -> void:
 const LEGACY_1_40 := "3c2186d2b7f9eb3b"
 ## checksum() of seeds 1..40, concatenated and sha256'd, with the forms off (fractions 0) and the bridge rule on.
 ## Re-recorded 2026-11-24 for the hop-only rule (was "af844bf36222946e"), 2026-11-27 for the spine / doors re-pin (was
-## "a8418dac1af36fdb"); again for the ramp ends 6 m past the boxes (was "49e13fc866c10a98").
-const CHECKSUM_1_40 := "c327c1dbd52f4e92"
+## "a8418dac1af36fdb"); again for the ramp ends 6 m past the boxes (was "49e13fc866c10a98"); 2026-11-29 for the 13 m
+## cargo entry / exit door (W1.6: the gate's h is in the checksum, no roll moved; was "c327c1dbd52f4e92"); again the same
+## day for every road door / wave gate 13 m tall (ROAD_DOOR_H 9 -> 13; was "05de4d30a856c242").
+const CHECKSUM_1_40 := "f4f299f6de2fb980"
 ## The same digest at the DEFAULTS (forms live since 2026-11-23: f_lane 0.20, f_pedestrian 0.15, f_none 0.08).
 ## Re-recorded 2026-11-24 for the hop-only rule (was "730d587c09108457"), 2026-11-27 for the spine / doors re-pin (was
-## "f72178587ddf045e"); again for the ramp ends 6 m past the boxes (was "92fe7074b2a70c8a").
-const CHECKSUM_DEFAULT_1_40 := "1416ddcf8a3a8afc"
+## "f72178587ddf045e"); again for the ramp ends 6 m past the boxes (was "92fe7074b2a70c8a"); 2026-11-29 for the W1.6
+## cargo door (was "1416ddcf8a3a8afc"), again for ROAD_DOOR_H 13 (was "122c6d429b8a5996").
+const CHECKSUM_DEFAULT_1_40 := "b3f59a131bd1b905"
 ## checksum() at the defaults of seeds that meet the hop-only rule unrepaired, key "decks:seed", including the seeds the
 ## project pins elsewhere (mission, city, bot and net tests). Until 2026-11-27 this was GOLDEN_UNCHANGED: the checksums
 ## from before the hop-only rule, which those plans had to keep. The spine / doors re-pin (2026-11-27) moved every
 ## checksum, so it now holds the new values: it pins the plan, and the hop-only loop asserts each still needs no repair.
 ## Old -> new for the re-pin: docs/coordination/antigravity.md, 2026-11-27 "SectionPlan re-pin" (values re-taken once more
-## the same day for the ramp ends 6 m past the junction boxes).
+## the same day for the ramp ends 6 m past the junction boxes). Re-taken 2026-11-29 (with GOLDEN_REPAIRED) for the W1.6
+## cargo door: the entry / exit road_door's h 9 -> 13 m is hashed with every gate; nothing rolled or placed moved (old
+## values: docs/coordination/antigravity.md, 2026-11-29 "W1.6 plan split"). Re-taken again the same day when every road
+## door / wave gate became 13 m tall (ROAD_DOOR_H 9 -> 13, hashed the same way; nothing rolled or placed moved).
 const GOLDEN := {
-	"3:1": "7fc4d5626a444ecd", "3:2": "a56e0065d8e97668", "3:3": "86e903e1d4653ac8", "3:4": "02e84b48232030ce",
-	"3:5": "cb42fca721d3508f", "3:6": "0381209a5c90d29e", "3:7": "ea3fd8ad6f4ad00d", "3:10": "2323e73ae606d395",
-	"3:16": "a82a0c25716fa1e6", "3:17": "a59a3accec66fac4", "3:21": "a97fc3eab30aa9ac", "3:22": "8ca0837b65b1432e",
-	"3:26": "666e195acf0575e0", "3:30": "5c40c863ffb6743f", "3:32": "390a72da957859a3", "3:100": "bf7df3c322e487fe",
-	"3:200": "139c91cc63b7335a", "3:300": "56f0fd4a0f3b851f", "3:403112": "06fbeaa817ca6072",
-	"3:747612": "1e938e0624286746", "3:297535": "3629dfaa48062a17", "3:295676": "9876dc3d055f3dc8",
-	"5:1": "1000f1f3b8c6614e", "5:2": "24cf54d9fd7cfb3c", "5:3": "461cfbe7bbebdbe4", "5:5": "a40f5d3e276b43df",
-	"5:6": "c9bf1eed22d29a1a", "5:7": "4fb55848bc3fec5a", "5:9": "36ceb6546d1c5ec6", "5:10": "d41b371d621ab9d6",
-	"5:16": "6ef40e8da3ca9111", "2:1": "e70831caa09f48d5", "2:9": "96660edefdeab3f7", "2:50": "19d78556345c650a",
+	"3:1": "f3a43925aacdc287", "3:2": "f0a79f367068ea05", "3:3": "7098d92f97c71912", "3:4": "a66713b931d96666",
+	"3:5": "9d685877b4c5b491", "3:6": "2b06fb68f117a552", "3:7": "d1cd0598a88ea0e3", "3:10": "a5f3303311b201cc",
+	"3:16": "4c309f08e30d0935", "3:17": "737fe7ce7bbffe20", "3:21": "e44c4be9b27dab2c", "3:22": "9ffeb6a90236b424",
+	"3:26": "ef787e5ecf27c852", "3:30": "ee7d43a22a0408bd", "3:32": "9c20880db45de1f7", "3:100": "cd06c1880e517f02",
+	"3:200": "41e22ef1235344b7", "3:300": "17fb010c1dcaf376", "3:403112": "a73aaa3f937d191d",
+	"3:747612": "0521ee7c78877c16", "3:297535": "5363b3fc8f8a4c79", "3:295676": "b996afd54cdf5290",
+	"5:1": "da69292ada32421a", "5:2": "1b002859f2b0b58c", "5:3": "e19d3aef98c74387", "5:5": "8232097d83114373",
+	"5:6": "8503eb7fe5ed0312", "5:7": "2576eeb209ce70a0", "5:9": "e45b208ba422942d", "5:10": "b93c1d848af7c406",
+	"5:16": "f3e9b0c2daae557c", "2:1": "da2c7b9737f0f538", "2:9": "050fdd08bd7b397c", "2:50": "62272c0413371ff2",
 }
 ## Plans the hop-only rule repairs (seed 9 is the case that found it: deck 1 reachable only by a glide), pinned at their
 ## 2026-11-27 checksums (before: GOLDEN_CHANGED, their checksums from before the rule, asserted to differ).
-const GOLDEN_REPAIRED := {"3:9": "392b0131500b7137", "5:4": "8602c3dfcd25e0cd", "5:22": "8f3ee1843c0567ae",
-		"5:32": "fcbee4012b8263f5"}
+const GOLDEN_REPAIRED := {"3:9": "eb745de7f3004747", "5:4": "a2ee8eda3298bb44", "5:22": "c2d5160d37ba2671",
+		"5:32": "3071250d3504f896"}
 const ZERO_FORMS := {"f_lane": 0.0, "f_pedestrian": 0.0, "f_none": 0.0}
 ## The mix the DEFAULTS roll (forms live since 2026-11-23).
 const FORM_MIX := {"f_lane": 0.20, "f_pedestrian": 0.15, "f_none": 0.08}
@@ -638,11 +644,16 @@ func _check_plan(plan: SectionPlan, tag: String) -> void:
 					near(float(g["h"]), SectionPlan.TRAM_DOOR_H, 1e-3, tag + ": tram door height")
 					eq(str(g["role"]), "", tag + ": a tram door has no role")
 					continue
-				near(float(g["h"]), SectionPlan.ROAD_DOOR_H, 1e-3, tag + ": a road door is 9 m high")
+				# W1.6: every door a crew mech can enter fits every chassis: every gate but the tram door is 13 m tall.
+				var cargo: bool = g["kind"] == "road_door"
+				near(float(g["h"]), SectionPlan.CARGO_DOOR_H if cargo else SectionPlan.ROAD_DOOR_H, 1e-3,
+						tag + (": the cargo door is 13 m high" if cargo else ": a road door is 13 m high"))
+				near(float(g["h"]), 13.0, 1e-3, tag + ": every non-tram gate is 13 m high")
 				if on_spine:
 					spine_doors += 1
 					near(float(g["x"]), (av.x + av.y) * 0.5, 1e-3, tag + ": the spine's door is centred on the avenue lane")
-					near(float(g["width"]), SectionPlan.ROAD_DOOR_W, 1e-3, tag + ": the spine's door is a road door")
+					near(float(g["width"]), SectionPlan.CARGO_DOOR_W if cargo else SectionPlan.ROAD_DOOR_W, 1e-3,
+							tag + ": the spine's door is a road door")
 					if g["kind"] == "road_door":
 						check(g["role"] in ["entry", "exit"], tag + ": a road_door is the crew's entry or exit")
 						check(not portals.has(g["role"]), tag + ": one door per role")

@@ -446,6 +446,7 @@ func _judge_walk(walks: Dictionary) -> void:
 	for viewer: int in walks:
 		var r: Dictionary = walks[viewer]
 		var moved := _v(r["own"]).distance_to(_v(r["start"]))
+		print("[W9] walk (link %s): peer %d walked %.2f m from %s to %s" % [link, viewer, moved, str(r["start"]), str(r["own"])])
 		check(moved > WALK_MIN, "peer %d's own mech walked forward (%.1f m)" % [viewer, moved])
 		var seen: Dictionary = r["seen"]
 		eq(seen.size(), peers - 1, "peer %d shows every other mech" % viewer)
@@ -596,8 +597,8 @@ func _city_report() -> Dictionary:
 	return {"stack": stack != null, "layout": layout, "mechs": ";".join(parts), "count": td.mechs.size()}
 
 
-## Walk forward from the shared-clock moment `at` for WALK_T, stand SETTLE_T, then report where this mech stopped and
-## where every puppet stands here.
+## Walk forward from the shared-clock moment `at` for WALK_T (out of the entry bay through its door), stand SETTLE_T,
+## then report where this mech stopped and where every puppet stands here.
 func _walk(at: float) -> Dictionary:
 	td.drive_override = true
 	var m := td.mech
@@ -605,18 +606,29 @@ func _walk(at: float) -> Dictionary:
 	m.turn_input = 0.0
 	m.running = false
 	m.thrust_input = false
+	var seat := maxi(td.spawn_order.find(Session.local_id()), 0)
 	await until(func() -> bool: return Session.host_time() >= at, 5.0)
 	var start := m.global_position
+	# In the entry bay: out through the door the way MissionBot leaves it (_bay_out_dir): to a point on the door's centre
+	# line just inside the room, then straight out, without turning. A straight walk along the facing does not do: on the
+	# 2026-11-29 layout (seed 11) seats 2 and 3 stand 21 m off the door's centre line and their facing meets the wall.
+	var bw: MissionWorld = td.stack.mission if td.stack != null else null
+	var bay := bw != null and bool(bw.bay_contains(MissionWorld.ENTRY_ID, start)["inside"])
 	m.move_input = Vector2(0, 1)
-	# In the entry bay: out through the door (the bay sits off the door's centre beside the tram tunnel, so a straight walk
-	# from the outer column meets the wall): toward a point 2 m out on the door's centre line, without turning.
-	var w: MissionWorld = td.stack.mission if td.stack != null else null
-	if w != null and bool(w.bay_contains(MissionWorld.ENTRY_ID, start)["inside"]):
-		var fr: Transform3D = w.entry_door()["frame"]
-		var dir := m.global_transform.basis.inverse() * (fr * Vector3(0.0, 0.0, 2.0) - start)
-		m.move_input = Vector2(dir.x, -dir.z).normalized()
-	await until(func() -> bool: return Session.host_time() >= at + WALK_T, WALK_T + 2.0)
+	while Session.host_time() < at + WALK_T:
+		if bay:
+			var fr: Transform3D = bw.entry_door()["frame"]
+			var l := fr.affine_inverse() * m.global_position
+			var mid_z := -(CityWalls.WALL_THICK + 3.0)
+			var to := fr * Vector3(0.0, 0.0, mid_z) if absf(l.x) > 1.0 and l.z < mid_z + 1.5 else fr * Vector3(0.0, 0.0, 6.0)
+			var dir := m.global_transform.basis.inverse() * (to - m.global_position)
+			m.move_input = Vector2(dir.x, -dir.z).normalized()
+		await get_tree().physics_frame
 	m.move_input = Vector2.ZERO
+	if bw != null and bool(bw.entry_door().get("ok", false)):
+		var bfr: Transform3D = bw.entry_door()["frame"]
+		print("[W9] walk: seat %d door-frame start %s end %s" % [seat, str(bfr.affine_inverse() * start),
+			str(bfr.affine_inverse() * m.global_position)])
 	await until(func() -> bool: return Session.host_time() >= at + WALK_T + SETTLE_T, SETTLE_T + 2.0)
 	var seen := {}
 	for p: int in td.crew_sync.puppets:

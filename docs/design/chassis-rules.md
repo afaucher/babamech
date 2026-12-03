@@ -108,7 +108,10 @@ and checked by tests, then compared with the concept by eye.
 2. **Static pairs are tested at rest; moving pairs are tested across their range** at the poses in rule 3.4.
 3. **No z-fighting**: coplanar faces of different parts are offset by at least 0.004, or one is inset.
 4. **Chassis against the world**: the collision shape contains the body and the legs' rest pose; weapons may extend
-   past it by no more than 0.5 m in the game so barrels do not pass through walls **(new)**.
+   past it by no more than 0.5 m in the game so barrels do not pass through walls **(body: have, 2026-11-29: the walking
+   capsule + per-chassis body boxes; since jolt+tight, 2026-11-29: MechFit's capsule + one box per rigid part riding the
+   rig, MechCatalog "THE COLLIDER", asserted by `tests/test_mech_envelope.gd`; barrels:
+   new, they stick out 2-6.6 m, a proposal is pending)**.
 5. **Pilot head**: the hatch ring clears every catalog head (the neck-seal test), and no weapon, back item or fan
    passes through the head's bounding sphere in any aim pose **(have for the seal; new for the sweep)**.
 6. **Chassis-specific risks to test first**: Bulwark: side guns against the nose and the legs (standing and slumped) when

@@ -118,7 +118,9 @@ static func spine_planted(plan: CityPlan) -> Array[Rect2]:
 	return out
 
 
-const LIFT_DOOR_W := 10.0        ## the freight lift door's width (CityBuildings._pillar)
+## The freight lift door's clear width (CityBuildings._pillar; the canonical lift width: MissionLiftDoor.W, the aprons,
+## EnemySquad's staging read it). W1.6: 11.5 (was 10: a walking Bulwark, 9.44 m across its pods, plus a step's room).
+const LIFT_DOOR_W := 11.5
 
 
 ## The keep-clear aprons in front of the freight lift doors that face the spine (sidewalk between the door and the curb,

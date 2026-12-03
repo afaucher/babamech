@@ -289,6 +289,10 @@ static func spawn_specs(specs: Array[Dictionary], plan: CityPlan, ring: RingFram
 			b_world = Basis(Vector3.UP, yaw_arc)
 			e.up = Vector3.UP
 		e.transform = Transform3D(b_world, pos_w)
+		if sp.get("start_xform") is Transform3D:
+			# Created where it starts (EnemySquad.connector_plan: a ramp / shaft / lift arrival), not at its goal spot.
+			e.transform = sp["start_xform"] as Transform3D
+			e.up = sp.get("start_up", e.up) as Vector3
 		var pat: Array[Vector2] = []
 		for p in sp.get("patrol", []):
 			if p is Vector2:
@@ -441,7 +445,8 @@ static func plan_wave(plan: CityPlan, ring: RingFrame, order: Dictionary, wave_d
 
 
 ## Engine host-loop contract (scripts/mission/mission_flow.gd `_spawn_wave`, docs/design/mission-objectives.md §9):
-## Called once per order when the shared clock reaches `order.open_at` (the door has just opened):
+## Called once per order AT THE ORDER (MissionFlow.dispatch_order, W1.7: staged in a bay / car, or in a connector with
+## source.stage; a source with neither, at `order.open_at`):
 ##   order  = {wave, deck, source, open_at, max_units}
 ##   wave   = MissionPlan pool wave {id, share, theme, source, trigger}
 ##   source = plan.source(order.source) + optional "point": MissionWorld.source_point(id) {deck, x, s}

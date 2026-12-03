@@ -71,10 +71,16 @@ func setup() -> void:
 ## run's ends (SectionPlan.ramp_run), not the whole-row span: each ramp source moves ramp_end_inset (13 m on a 14 m cross
 ## road) toward its slope, the same 151 ramp sources over seeds 1-40 x decks 2 / 3 / 5 (was 3:1 "23ff7a76fcbe7aeb", 3:2
 ## "214daff93a0f8517", 3:7 "7beae6eae9df2d8e", 3:15 "2c3e0ba49e9aa880", 3:30 "54d6a000ff84c0d9", 5:1 "71d1a916b72189a8",
-## 5:4 "7d8245de80ac1b01", 5:22 "e7293a66431d027e").
-const BEFORE := {"3:1": "28b7fcaa0370ee65", "3:2": "1a87a40001b0d523", "3:7": "cfde010f5b3f0a49",
-	"3:15": "bec451c7a2b53e4f", "3:30": "3eb8c73ee7e0576b", "5:1": "fe035c613e44da21", "5:4": "184e450fb6797a17",
-	"5:22": "3fb42569a5b214be"}
+## 5:4 "7d8245de80ac1b01", 5:22 "e7293a66431d027e"). Re-taken 2026-11-29 with WITH_DEPOTS: only the section checksum
+## inside moved (W1.6 13 m cargo entry / exit door, the gate h is hashed); no source, objective or pool changed (was 3:1
+## "28b7fcaa0370ee65", 3:2 "1a87a40001b0d523", 3:7 "cfde010f5b3f0a49", 3:15 "bec451c7a2b53e4f", 3:30 "3eb8c73ee7e0576b",
+## 5:1 "fe035c613e44da21", 5:4 "184e450fb6797a17", 5:22 "3fb42569a5b214be"). Re-taken again the same day for ROAD_DOOR_H
+## 9 -> 13 (every road door / wave gate 13 m tall; only the section checksum inside moved; was 3:1 "cf188774f8c6eee9",
+## 3:2 "6b31b65e022b635e", 3:7 "87a3322fba10f03c", 3:15 "871bffc539f2af41", 3:30 "6c9c327dc3642d41", 5:1
+## "c6b7e5c9fed9e9f4", 5:4 "751f1d735a2e9e6d", 5:22 "9593e3abbc353ebc").
+const BEFORE := {"3:1": "41360b52f9c463cb", "3:2": "dfcd42c0775391a7", "3:7": "7162181e2ff9a155",
+	"3:15": "69aff06b7a558ee9", "3:30": "426add5aed926261", "5:1": "f80c44c79c3e69d5", "5:4": "ad266baa8573ab33",
+	"5:22": "379fda6d6242511c"}
 ## The same plans WITH their supply depots (checksum(); added 2026-11-23, pacing-director.md §2). BEFORE above is now
 ## checksum(false): adding depots left every objective / source / pool byte-identical. Re-recorded 2026-11-24: depot sites
 ## moved into lots off the roads (MissionPlan.depot_site_for). Re-recorded 2026-11-24 (defend
@@ -86,10 +92,14 @@ const BEFORE := {"3:1": "28b7fcaa0370ee65", "3:2": "1a87a40001b0d523", "3:7": "c
 ## "7e09564c1343789d", 3:15 "52bf5a0c7f5f0491", 3:30 "3d18ae4cec7d95da", 5:1 "4cebdd8945f686c5", 5:4 "bdac0b38d0a0ce1a",
 ## 5:22 "fb46f1a239baf68d"). Re-taken 2026-11-28 with BEFORE (ramp sources on the slope run; was 3:1 "c8f5c7e0bffc7388",
 ## 3:2 "806764ae8d809b92", 3:7 "b78cc1230c220fb2", 3:15 "a0360a27ad993e8e", 3:30 "392e64519aa144a9", 5:1
-## "12da091abdf2810b", 5:4 "a260ea419cc666e0", 5:22 "6817889bb19d61ee").
-const WITH_DEPOTS := {"3:1": "ffe93d55aa32464e", "3:2": "36b4c660f50acc27", "3:7": "93204b53bd28b605",
-	"3:15": "bc6ca272764df0d3", "3:30": "3d8f73cf2c74df09", "5:1": "28abc8e6806d1414", "5:4": "799aa575d6c18850",
-	"5:22": "e19f3760a6a73413"}
+## "12da091abdf2810b", 5:4 "a260ea419cc666e0", 5:22 "6817889bb19d61ee"). Re-taken 2026-11-29 with BEFORE (W1.6 cargo
+## door in the section checksum; was 3:1 "ffe93d55aa32464e", 3:2 "36b4c660f50acc27", 3:7 "93204b53bd28b605", 3:15
+## "bc6ca272764df0d3", 3:30 "3d8f73cf2c74df09", 5:1 "28abc8e6806d1414", 5:4 "799aa575d6c18850", 5:22 "e19f3760a6a73413").
+## Again for ROAD_DOOR_H 13 with BEFORE (was 3:1 "d4b7eae086ce2a9d", 3:2 "7307c2a44673faa8", 3:7 "95829bb57302c7e4", 3:15
+## "22041b23a64fc020", 3:30 "e91550d504f28e28", 5:1 "d5f965b348d064dc", 5:4 "40ebba20ab4651e1", 5:22 "faa81d939d222430").
+const WITH_DEPOTS := {"3:1": "255d764425564988", "3:2": "a62dfb7571783dd0", "3:7": "3567869e5e77cf1c",
+	"3:15": "61c525af5f434b2f", "3:30": "fb1d3f342b893143", "5:1": "dd746cc22573d6e2", "5:4": "6783877a2bb5ab5b",
+	"5:22": "314e98e24907f819"}
 
 
 ## Round 2: pools of waves_per_deck (2) + 1 per two decks of depth, at most 4; a defend has 2 waves on a pool of fewer

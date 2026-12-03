@@ -275,8 +275,11 @@ func _blocked(b: CharacterBody3D, dir: Vector3, space: PhysicsDirectSpaceState3D
 	ex.append(b.get_rid())
 	q.exclude = ex
 	q.transform = Transform3D(Basis.IDENTITY, b.up_direction * lift) * cs.global_transform
+	# Already into something with the slimmer shape: pressed into it, so pinned.
+	if not space.intersect_shape(q, 1).is_empty():
+		return true
 	q.motion = dir * gap
-	var r := space.cast_motion(q)
+	var r := SafeCast.cast_motion(space, q)   # Jolt skips a body the shape starts inside (SafeCast)
 	return r.size() >= 1 and float(r[0]) < 1.0
 
 

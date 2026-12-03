@@ -391,8 +391,10 @@ func _helpers(stack: CityStack, what: String) -> void:
 			eq(stack.deck_at(xf.origin), k0, "%s is on the entry deck" % tag)
 			var local := d0.ring.world_to_arc(d0.to_local(xf.origin))
 			near(local.z, 0.3, 0.01, "%s is 0.3 m above the floor" % tag)
-			check(local.x - 2.2 > av.x + 0.5 and local.x + 2.2 < av.y - 0.5, "%s: the capsule is on the avenue lane, 0.5 m inside its paving (x %.2f)" % [tag, local.x])
 			if n > 1:
+				near(absf(local.x - (av.x + av.y) * 0.5), stack.crew_side(), 0.01, "%s stands crew_side() out of the avenue's centre line (x %.2f)" % [tag, local.x])
+			else:
+				check(local.x - 2.2 > av.x + 0.5 and local.x + 2.2 < av.y - 0.5, "%s: the capsule is on the avenue lane, 0.5 m inside its paving (x %.2f)" % [tag, local.x])
 				var lanes := CityDims.avenue_lanes(av)
 				check(absf(local.x - lanes.x) < 0.01 or absf(local.x - lanes.y) < 0.01, "%s stands on a painted lane centre (x %.2f)" % [tag, local.x])
 			check(absf(local.x - (av.x + av.y) * 0.5) - 2.2 > 1.5, "%s: the capsule is clear of the avenue's median (x %.2f)" % [tag, local.x])
@@ -411,13 +413,15 @@ func _helpers(stack: CityStack, what: String) -> void:
 			q.shape = cap
 			q.transform = Transform3D(xf.basis, xf.origin + xf.basis.y * (4.4 + 0.05))
 			eq(space.intersect_shape(q, 4).size(), 0, "%s: nothing solid inside its capsule" % tag)
+			eq(space.intersect_shape(_shell_query(xf), 4).size(), 0, "%s: nothing solid inside the widest shell (CrewBody.widest_box)" % tag)
 			var close := 99.0
 			for it: Dictionary in d0.props.items:
 				var dp := Vector2(float(it["x"]) - local.x, float(it["s"]) - local.y).length() - float(CityPropSim.TYPES[it["type"]]["radius"])
 				close = minf(close, dp)
 			check(close > 2.2 + 0.5, "%s: no prop within the capsule (nearest %.1f m)" % [tag, close])
 			for i2 in i:
-				check(xfs[i2].origin.distance_to(xf.origin) >= CityStack.CREW_GAP - 0.01, "%s: %.1f m from spawn %d" % [tag, xfs[i2].origin.distance_to(xf.origin), i2])
+				var gap := MissionWorld.quad_gap(_shell_quad(xfs[0], xf), _shell_quad(xfs[0], xfs[i2]))
+				check(gap >= CityStack.CREW_GAP - 0.01, "%s: its shell is %.2f m from spawn %d's (>= %.1f)" % [tag, gap, i2, CityStack.CREW_GAP])
 
 
 ## The stack placed as the test drive places it (entry deck's floor through the world origin): every helper still
@@ -465,9 +469,6 @@ func _bay_spawns(stack: CityStack, what: String) -> void:
 		return
 	var space := stack.get_world_3d().direct_space_state
 	var bay := mw.entry_door()
-	var mv := MechCatalog.movement("bulwark")
-	var br := float(mv["capsule_radius"])
-	var bh := float(mv["capsule_height"])
 	var k0 := int(stack.section.entry["deck"])
 	var facing := bay["facing"] as Vector3
 	for n in range(1, 5):
@@ -478,24 +479,42 @@ func _bay_spawns(stack: CityStack, what: String) -> void:
 			var tag := "%s: bay slot %d of %d" % [what, i, n]
 			var bc := mw.bay_contains(MissionWorld.ENTRY_ID, xf.origin + xf.basis.y * 2.0)
 			check(bool(bc["inside"]), "%s is inside the entry bay (%s)" % [tag, str(bc)])
-			check(float(bc["depth"]) > MissionWorld.BAY_ROWS[0] - 0.5 and float(bc["depth"]) < MissionWorld.ENTRY_BAY_DEPTH - MissionGateDoor.MARGIN - MissionWorld.SLOT_R + 0.1,
+			check(float(bc["depth"]) > CityWalls.WALL_THICK + 4.0 and float(bc["depth"]) < MissionWorld.ENTRY_BAY_DEPTH - 4.0,
 					"%s: between the front row and the bay's back (MissionWorld.slot_layout, %.1f m behind the door)" % [tag, float(bc["depth"])])
 			eq(stack.deck_at(xf.origin), k0, "%s is on the entry deck" % tag)
 			# Out through the door: straight, or aimed at the opening (slot_layout; test_bay_walkout sweeps the walk-out).
 			check((-xf.basis.z).dot(facing) > 0.85, "%s faces out through the door" % tag)
 			var down := space.intersect_ray(PhysicsRayQueryParameters3D.create(xf.origin + xf.basis.y, xf.origin - xf.basis.y))
 			check(not down.is_empty() and (down["position"] as Vector3).distance_to(xf.origin) < 0.4, "%s: the bay's floor under it" % tag)
-			var q := PhysicsShapeQueryParameters3D.new()
-			var cap := CapsuleShape3D.new()
-			cap.radius = br
-			cap.height = bh
-			q.shape = cap
-			q.transform = Transform3D(xf.basis, xf.origin + xf.basis.y * (bh * 0.5 + 0.05))
-			eq(space.intersect_shape(q, 4).size(), 0, "%s: a Bulwark capsule fits (nothing solid in it)" % tag)
+			eq(space.intersect_shape(_shell_query(xf), 4).size(), 0, "%s: the widest shell fits (nothing solid in it)" % tag)
 			for i2 in i:
-				check(xfs[i2].origin.distance_to(xf.origin) >= br * 2.0 - 0.01, "%s: %.1f m from slot %d" % [tag, xfs[i2].origin.distance_to(xf.origin), i2])
+				var gap := MissionWorld.quad_gap(_shell_quad(xfs[0], xf), _shell_quad(xfs[0], xfs[i2]))
+				check(gap >= MissionWorld.SHELL_GAP - 0.01, "%s: its shell is %.2f m from slot %d's" % [tag, gap, i2])
 	mw.advance_to(MissionWorld.OPENING + 1.0)
 	check(bool(mw.source_state(MissionWorld.ENTRY_ID)["passable"]) == MissionWorld.ENTRY_OPEN_DEFAULT, "%s: the entry door stands open by default" % what)
+
+
+## A query for the widest crew shell (CrewBody.widest_box) standing at spawn xf (its feet 0.35 m over xf's origin: kerbs).
+func _shell_query(xf: Transform3D) -> PhysicsShapeQueryParameters3D:
+	var u := CrewBody.widest_box()
+	var bs := BoxShape3D.new()
+	bs.size = u.size
+	var q := PhysicsShapeQueryParameters3D.new()
+	q.shape = bs
+	var c := u.get_center()
+	q.transform = Transform3D(xf.basis, xf * Vector3(c.x, c.y + 0.35, c.z))
+	return q
+
+
+## The widest shell's footprint at spawn xf, in the frame of spawn `ref` (x, z), for MissionWorld.quad_gap.
+func _shell_quad(ref: Transform3D, xf: Transform3D) -> PackedVector2Array:
+	var u := CrewBody.widest_box()
+	var inv := ref.affine_inverse()
+	var out := PackedVector2Array()
+	for c: Vector2 in [Vector2(u.end.x, u.position.z), Vector2(u.position.x, u.position.z), Vector2(u.position.x, u.end.z), Vector2(u.end.x, u.end.z)]:
+		var l := inv * (xf * Vector3(c.x, 0.0, c.y))
+		out.append(Vector2(l.x, l.z))
+	return out
 
 
 ## The single-district rig (the test drive today) lights every layer, the pilot head's layer 20 included.

@@ -572,7 +572,7 @@ func _faces(mesh: ArrayMesh) -> int:
 ## BOT_CHASSIS_ORDER; max_item_weight), its size against the Strider and the Bulwark at game scale (printed) and its faces
 ## with the heaviest loadout.
 func _wasp() -> void:
-	const BUDGET := {"wasp_hull": 1600, "wasp_fan_ring": 550, "wasp_thigh": 300, "wasp_shin": 300}
+	const BUDGET := {"wasp_hull": 1600, "wasp_fan_ring": 550, "wasp_fan_ring_bent": 550, "wasp_thigh": 300, "wasp_shin": 300}
 	for part: String in WaspMeshes.all_parts():
 		check(part.begins_with(WaspMeshes.PREFIX), "%s is a wasp_ part" % part)
 		check(not MechMeshes.has_part(part) and not BulwarkMeshes.has_part(part), "%s belongs to WaspMeshes only" % part)
@@ -589,8 +589,14 @@ func _wasp() -> void:
 		check(n <= cap, "%s: within its face budget (%d <= %d)" % [part, n, cap])
 		var thin := _thinnest(built)
 		check(thin >= 0.0195, "%s: nothing thinner than 0.02 (thinnest shell %.4f)" % [part, thin])
-	for part: String in ["wasp_hull", "wasp_fan_ring", "wasp_thigh", "wasp_shin"]:
+	for part: String in ["wasp_hull", "wasp_fan_ring", "wasp_fan_ring_bent", "wasp_thigh", "wasp_shin"]:
 		check(_accent_surface(WaspMeshes.mesh(part)) >= 0, "%s has an accent surface (on the fan ring: the team-colour read)" % part)
+	# A destroyed fan's guard: the same faces as the ring, bent (its rim drops on one side, out of the rotor's sweep).
+	var ring_ok := WaspMeshes.mesh("wasp_fan_ring")
+	var bent := WaspMeshes.mesh("wasp_fan_ring_bent")
+	eq(_faces(bent), _faces(ring_ok), "wasp_fan_ring_bent: the ring's faces, bent (no extra cost)")
+	check(bent.get_aabb().position.y < ring_ok.get_aabb().position.y - 0.08, "wasp_fan_ring_bent: the guard is bent down (%.3f vs %.3f)" %
+		[bent.get_aabb().position.y, ring_ok.get_aabb().position.y])
 	# The legs wear the Strider's leg colours in the same places (user, 2026-11-25): the same surfaces as its parts.
 	for pair: Array in [["wasp_thigh", "thigh"], ["wasp_shin", "shin"], ["wasp_foot", "foot"], ["wasp_spur", "spur"], ["wasp_toe", "toe"],
 			["wasp_knee_cap", "knee_cap"], ["wasp_ankle_cap", "ankle_cap"]]:

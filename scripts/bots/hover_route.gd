@@ -26,6 +26,7 @@ const PRE_OVERHEAT_HEAT := 0.78     ## heat fraction at which Wasp descends towa
 var sec: SectionPlan = null
 var plans: Array[CityPlan] = []
 var ceiling := DEFAULT_CEILING
+var hover_radius := HOVER_RADIUS
 var _obstacles: Array = []          ## per deck: Array[{rect: Rect2, h: float, tall: bool}]
 var _tall_rects: Array = []         ## per deck: Array[Rect2] grown by HOVER_RADIUS (fast 2D lateral reject)
 var _roof_pads: Array = []          ## per deck: Array[{rect: Rect2, h: float}] standable flat roofs for safe landing
@@ -37,7 +38,7 @@ var _adj: Array = []                ## node -> Array[{to: int, cost: float, alt:
 
 func net_fields() -> Dictionary:
 	return {
-		"sec": Net.LOCAL, "plans": Net.LOCAL, "ceiling": Net.PRIVATE,
+		"sec": Net.LOCAL, "plans": Net.LOCAL, "ceiling": Net.PRIVATE, "hover_radius": Net.PRIVATE,
 		"_obstacles": Net.PRIVATE, "_tall_rects": Net.PRIVATE, "_roof_pads": Net.PRIVATE,
 		"_nodes_deck": Net.PRIVATE, "_nodes_arc": Net.PRIVATE, "_by_deck": Net.PRIVATE, "_adj": Net.PRIVATE,
 	}
@@ -55,6 +56,7 @@ func setup_plans(section: SectionPlan, deck_plans: Array[CityPlan], hover_ceilin
 	plans = deck_plans.duplicate()
 	var max_c := sec.clear_height() - 5.0 if sec != null else DEFAULT_CEILING
 	ceiling = clampf(hover_ceiling, 10.0, maxf(max_c, 12.0))
+	hover_radius = maxf(HOVER_RADIUS, BotFit.radius_of("wasp") + 0.3)
 	_obstacles.clear()
 	_tall_rects.clear()
 	_roof_pads.clear()
@@ -90,7 +92,7 @@ func _extract_deck_geometry(k: int, p: CityPlan) -> void:
 			var cc := Vector2(float(core["x"]), float(core["s"]))
 			p_rect = Rect2(cc - csz * 0.5, csz)
 			obs.append({"rect": p_rect, "h": 99.0, "tall": true})
-			talls.append(p_rect.grow(HOVER_RADIUS))
+			talls.append(p_rect.grow(hover_radius))
 		var tiers: Array = b.get("tiers", [])
 		for ti in tiers.size():
 			var t: Dictionary = tiers[ti]
@@ -101,7 +103,7 @@ func _extract_deck_geometry(k: int, p: CityPlan) -> void:
 			var is_tall := (y1 + CLEAR_VERT) > ceiling
 			obs.append({"rect": rr, "h": y1, "tall": is_tall})
 			if is_tall:
-				talls.append(rr.grow(HOVER_RADIUS))
+				talls.append(rr.grow(hover_radius))
 			# Top standable flat roof (not a plant bulkhead, fits mini-legs, clear of pillar shaft).
 			if ti == tiers.size() - 1 and bool(t.get("stand", true)) and str(t.get("kind", "")) != "plant":
 				if sz.x >= LAND_CLEAR_R * 2.4 and sz.y >= LAND_CLEAR_R * 2.4 and y1 + 3.0 <= ceiling:
@@ -112,7 +114,7 @@ func _extract_deck_geometry(k: int, p: CityPlan) -> void:
 		var cc := Vector2(float(col["x"]), float(col["s"]))
 		var cr := Rect2(cc - Vector2.ONE * half, Vector2.ONE * (half * 2.0))
 		obs.append({"rect": cr, "h": 99.0, "tall": true})
-		talls.append(cr.grow(HOVER_RADIUS))
+		talls.append(cr.grow(hover_radius))
 
 
 func _add_node(k: int, arc: Vector2) -> int:
@@ -243,8 +245,8 @@ func clear_altitude(deck: int, a: Vector2, b: Vector2, min_alt: float = CRUISE_A
 	if deck < 0 or deck >= _obstacles.size():
 		return min_alt
 	var alt := clampf(min_alt, 4.0, ceiling)
-	var lo := Vector2(minf(a.x, b.x), minf(a.y, b.y)) - Vector2.ONE * (HOVER_RADIUS + 0.5)
-	var hi := Vector2(maxf(a.x, b.x), maxf(a.y, b.y)) + Vector2.ONE * (HOVER_RADIUS + 0.5)
+	var lo := Vector2(minf(a.x, b.x), minf(a.y, b.y)) - Vector2.ONE * (hover_radius + 0.5)
+	var hi := Vector2(maxf(a.x, b.x), maxf(a.y, b.y)) + Vector2.ONE * (hover_radius + 0.5)
 	for tr: Rect2 in _tall_rects[deck]:
 		if hi.x < tr.position.x or lo.x > tr.end.x or hi.y < tr.position.y or lo.y > tr.end.y:
 			continue
@@ -256,7 +258,7 @@ func clear_altitude(deck: int, a: Vector2, b: Vector2, min_alt: float = CRUISE_A
 		var need := float(item["h"]) + CLEAR_VERT
 		if need <= alt:
 			continue
-		var r: Rect2 = (item["rect"] as Rect2).grow(HOVER_RADIUS)
+		var r: Rect2 = (item["rect"] as Rect2).grow(hover_radius)
 		if hi.x < r.position.x or lo.x > r.end.x or hi.y < r.position.y or lo.y > r.end.y:
 			continue
 		if _seg_hits_rect(a, b, r):

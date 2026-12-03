@@ -222,6 +222,29 @@ func ico(centre: Vector3, radius: Vector3, col: Variant) -> void:
 
 ## The mesh: the matte, glow, accent and heat surfaces that have faces, in that order, each named after its kind.
 ## `mats` = [matte, glow, accent(, heat)] materials (heat falls back to matte when only three are given).
+## Move every vertex added so far through `f` (Callable(p: Vector3) -> Vector3, mesh space) and re-derive each face's
+## normal, keeping its winding: a dent or a bend of a finished shape. A continuous `f` keeps a closed shape closed (shared
+## corners land on the same point); keep the move small next to the faces, so none flips.
+func warp(f: Callable) -> void:
+	for s in SURFACES.size():
+		var v := _v[s]
+		var nn := _n[s]
+		for t in range(0, v.size(), 3):
+			var a: Vector3 = f.call(v[t])
+			var b: Vector3 = f.call(v[t + 1])
+			var c: Vector3 = f.call(v[t + 2])
+			v[t] = a
+			v[t + 1] = b
+			v[t + 2] = c
+			var n := (c - a).cross(b - a)
+			n = n.normalized() if n.length_squared() > 1e-16 else nn[t]
+			nn[t] = n
+			nn[t + 1] = n
+			nn[t + 2] = n
+		_v[s] = v
+		_n[s] = nn
+
+
 func commit(mats: Array) -> ArrayMesh:
 	var mesh := ArrayMesh.new()
 	for s in SURFACES.size():

@@ -25,6 +25,9 @@ extends RefCounted
 ##      withdrawn); a door that is closing / shut with a crew mech inside is ordered open again (MissionFlow.reopen_door:
 ##      replicated). busy_sources() lists those doors for the director, which then picks another source (or the group
 ##      waits): a group is never staged onto a pilot.
+##   W1.8: a new group (a follow-up load included) is staged only into a bay / car with its door shut and no unit inside
+##      (MissionFlow.source_waits, has_interior); rules 1-3 bound how long a door can stay open with units in it, so a
+##      waiting follow-up is never starved (a door with a pilot inside waits on the pilot: rule 5).
 ## Pure host bookkeeping: positions come from the squad, doors from MissionWorld; nothing here is sent but the holds.
 
 const STEP := 0.25           ## s between checks
@@ -343,6 +346,14 @@ func _crew_positions() -> Array:
 			var p := (m as Node3D).global_position if (m as Node3D).is_inside_tree() else (m as Node3D).position
 			out.append([p, int(stack.to_deck_arc(p)["deck"]) if stack != null else -1])
 	return out
+
+
+## Source `id` is a door with an interior (a gate bay / lift car whose source_bay is ok): rule 5's doors, and where
+## MissionFlow.source_waits looks for units inside (W1.8).
+func has_interior(id: String) -> bool:
+	if flow == null or flow.world == null:
+		return false
+	return _interior_ids().has(id)
 
 
 func _interior_ids() -> Array:

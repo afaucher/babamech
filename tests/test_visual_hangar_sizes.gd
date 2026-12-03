@@ -36,6 +36,22 @@ func setup() -> void:
 			print("rescale shot %dx%d: image %dx%d, canvas %s" % [sz.x, sz.y, img.get_width(), img.get_height(),
 				get_tree().root.get_visible_rect().size])
 			sc.not_blank(img, Rect2(0.0, 0.0, 0.3, 1.0), "hangar panel at %s" % sz)
+	# The weapon picker open (left side slot) at 1920x1080: the choices and, while choosing, the highlighted weapon's specs.
+	get_window().size = Vector2i(1920, 1080)
+	await frames(10)
+	fe.show_screen("hangar")
+	await frames(30)
+	var pick: OptionButton = fe.weapon_picks.get("side_l")
+	if pick != null:
+		pick.show_popup()
+		await frames(20)
+		var pm := pick.get_popup()
+		if pm.item_count > 2:
+			pm.set_focused_item(2)   # highlight the third choice (what a hover does)
+		await frames(10)
+		await sc.grab("rescale_picker_open_1920x1080")
+		pm.hide()
+		await frames(5)
 	get_window().size = SIZES[0]
 	await frames(10)
 	for s: String in ["main", "settings"]:

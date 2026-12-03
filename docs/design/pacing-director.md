@@ -266,14 +266,53 @@ machine calls `open_source` 1 s ahead; a closing door finishes closing first). T
 `busy_sources`: no release picks one (another source, or the group waits) and a follow-up load from one waits, so a group
 is never staged onto a pilot.
 
+**Follow-up loads never go into an open bay (W1.8, user-approved 2026-11-29).** A source carries at most its `load` per
+order (gate 6, lift / shaft 4); the rest of the wave is a follow-up load, due `follow_gap` (8 s) after the first load's
+door opened. Until W1.8 it only waited for a pilot in the bay: on a gate it was staged at once into the bay whose door was
+still held open (`open_source` only extended the hold) and appeared in an open bay (seed 72245: `spawn d0_w1
+@d0_gate_s0_2: 1 units follow:true door held, 6 inside`); the cap / a patrol could also stage a second group into a bay
+0.2 s after another. Now the host gives the director `source_wait` every evaluation (`MissionFlow.source_waits`): a door
+with an interior (gate bay / lift car) is `bay_occupied` while any enemy unit of its deck is inside or in its doorway
+(staged ones too), else `door_open` until its door is fully shut; a ramp / shaft / car-less lift is `arriving` while its
+order is due or its last load is still staged / rolling out through it. No release picks such a source, and an order
+takes its source for the rest of its tick, so two groups never share one. A follow-up load whose source is not free
+(or busy with a pilot) waits, with a hold line `door_open` / `bay_occupied` / `arriving` / `source_busy`, until the
+first load has walked out and the door has shut (MissionBays' hold / push / withdraw bounds that wait); then it is staged
+behind the shut door and the door runs its own warn -> opening. Or it goes to another free source when that gets its
+units to the crew sooner: wait (`free_in`: the door's close + CLOSE, else `WAIT_UNKNOWN` 15 s) + telegraph + route /
+`FOLLOW_SPEED` (6 m/s), a quick-response group only to a quick source (a "director follow" note names the move). On a
+gate the second load now opens about 20 s after the first (15 s roll-out hold + 2 s close + 2 s telegraph), not 10 s.
+Tested by tests/test_bay_followup.gd (pure director + seed 72245 on the real stack: every bay load staged behind a shut
+door with 0 inside).
+
+**Every group exists before its door opens (W1.7, 2026-11-29; user: "sometimes the doors opened before the enemies
+spawned so they still pop in").** Every director order is dispatched by `MissionFlow.dispatch_order`: its units are
+created AT THE ORDER, dormant (`EnemyBase.staged`), and only start moving once their door / hatch opens; the order's
+telegraph (`TELEGRAPH[kind]` >= `MIN_LEAD`: gate 2 s, lift 5 s, ramp / shaft 3 s) is the lead EnemySync's reliable "add"
+has to reach every client before `open_at` (measured on the coast link: 1.9 s gate, 4.9 s lift, 2.9 s ramp / shaft). The
+paths that used to spawn at or after the opening: (1) a follow-up load into a door already held open / opening /
+closing, and a second group into a bay 0.2 s after another (W1.8 above); (2) ramp / shaft / car-less lift groups spawned
+AT `open_at` (MissionFlow's `_spawns`), reaching a client a latency later, and (3) created at their goal spot and only
+then moved to their start, so the client's "add" put them in the open first; (4) a dropship created 1 s
+(`AIR_ORDER_LEAD`) before its air door's open_at, in a door that could already be open. Now: (2) a connector group is
+staged at its start (inside the shaft opening under the upper floor, behind the lift leaves, up the ramp) at the order
+and walks its arrival from `open_at` (`EnemySquad.roll_out_wave(wave, source)`, the gate bay path); (3) its units are
+created at their start (`EnemySquad.connector_plan` -> the spawner's `start_xform`); a ramp group's start moves up the
+ramp from 18 m, in 6 m steps, until no crew mech's eye (8 m up) has a clear ray to any of its ranks within 150 m
+(`_ramp_start_up`; at most the lip): never staged where the crew can see; (4) the ship is created `AIR_STAGE_LEAD` 2 s
+before the door's open_at, and only through an air door that is shut now (`pick_air_door(..., need_shut)`). A gate
+without a door (none in the plans) still spawns in its hidden recess at open_at. Tested by tests/test_stage_before_open.gd
+(host, every kind) and tests/test_net_stage_lead.gd (2 peers, off / coast: every puppet >= 0.3 s before its door opens,
+first seen where the host created it).
+
 ### 1.6c Where enemies come from (playtest R2.24, 2026-11-27: "no unit ever appears in the open with no visible source")
 | Path | Visible source |
 | --- | --- |
 | Garrison (mission start) | pre-play, allowed |
 | Gate group | staged in the bay, rolls out through the opening door |
 | Lift group | staged inside the lift car like a gate bay, rolls out through the opening doors (1.6b "Lift cars"); a lift without a car (none built so far) steps out from just behind the leaves |
-| Ramp group | starts on the ramp itself, 18 m up it from this deck's end (ranks 4.5 m further up, never past the far lip), in its lane, and walks down / up onto this deck (kinematic, then the AI) |
-| Shaft group | starts inside the shaft opening under the upper floor and descends to the landing |
+| Ramp group | staged at the order on the ramp itself, 18 m up it from this deck's end or further up until no crew mech sees it (W1.7; ranks 4.5 m further up, never past the far lip), in its lane; walks down / up onto this deck from open_at (kinematic, then the AI) |
+| Shaft group | staged at the order inside the shaft opening under the upper floor; descends to the landing from open_at |
 | Patrol / scout-call / cap group | one of the above (a director release through a source) |
 | Garrison hunt | existing units |
 | Dropship | only through a usable air door (created hidden in its recess, dormant until passable); a deck with no usable air door gets no dropship (the call is dropped; the director's scout release still uses a ground source); a door that never opens: the ship is removed inside its recess. No in-deck appear point any more |
@@ -477,6 +516,18 @@ screenshot). Now one convex shape (`SupplyDepot.collision_shape`): the kiosk's v
 overhang (6.6 x 4.5 m, z -2.15 .. +2.35), vertical walls to `WALL_H` 6.2 m along the ring's local up at each corner,
 a flat top with no rim (a mech that lands on it walks off any side; it stands 1.85 m above the visible roof: the trade,
 a steep cap perched mechs higher). 0 traps in 9100 approaches / drops / thrust landings; tests/test_supply_depot.gd G.
+**Jolt + tight collider (2026-11-30)**: the collider is unchanged and holds under Jolt with the tight shell (walking
+capsule + part boxes: Strider 2.57 x 5.64, Bulwark 2.85 x 5.71, Wasp 0.79 x 1.58; the walls stay far above every
+straight side). The G ring had gone red ("4 rests judged") because it counted a rest only when the capsule's axis
+stood within its radius + 0.5 m of the footprint, and the hull / nose boxes now reach 2-2.5 m past the capsule, so a
+mech resting against it stands 3.5-5.5 m off the footprint. It now counts a rest by contact (the whole collider moved
+0.3 m on toward the depot meets its body): 359 rests judged of 384 approaches (Strider 168, Bulwark 191), none pinned,
+all within the 6 m claim range (farthest 5.49 m; CLAIM_RANGE kept, though a Bulwark touching with a shell corner could
+in theory stand up to its reach 6.02 m off); the flat case's escape goal is body_reach + 3 m and every approach starts
+with the shell clear of the depot (body_reach). The site standing checks read CrewBody (Environment's widest-crew-mech
+helper): the stand spot is SiteFit.stand_gap() = the widest nose (CrewBody.widest_front, 4.72) + 0.5 = 5.22 m off the
+socket wall, inside the 6 m claim range (0.78 m to spare: test_site_reach's arrival goal), and the test's stand / walk-round
+probes use a disc of CrewBody.widest_half_width (5.02). The Environment survey's 'depot' probes: 0 pinned of 384 (was 4).
 The mast has no collision; the DepotTarget's hit spheres are not physics shapes and shots skip the body. The pilot taking a core sees "Taking power core: 60%" as a line of the objective panel.
 
 ## 3. Threat log and timeline
@@ -557,6 +608,15 @@ Replaces the 1.5 s automatic respawn (user decision 2026-11-22). Every number li
   safe bubble) of the deck the crew's LEAD pilot is on (the deepest deck any standing crewmate is on; nobody standing:
   the deck the pilot went down on), offset by crew seat and dropped onto clear floor with headroom. On the entry deck
   (and in a district) it is the pilot's own crew spawn slot: the old respawn point.
+  **Room for the widest mech (2026-11-30, Jolt + tight collider)**: every spot is judged for the widest chassis'
+  collider, whoever respawns (`DownedRules.widest_body`: MechCatalog body_reach / body_box top / walk_capsule, worst
+  case over every chassis, head, back item and pose: the Bulwark's reach 6.02 m, the Strider's top 12.33 m): off lift
+  platforms / openings / cuts / ramps and the tram's rail lane (on the tram deck: a car shoved a Wasp respawned on the
+  rails 200 m, seed 6 deck 0) by that reach, a capsule of that reach and height clear of static collision (the
+  room the shell turns in), floor under the walking capsule (2.85 m). Crew seats sit `DownedCrew.seat_apart()` apart
+  (2 x `CrewBody.widest_half_width` + 1 m = 11.04 m, every seat facing along the deck; was 2 x 3.6 + 1 = 8.2 m) on a
+  2 x 2 grid of that side; the objective-near snap keeps
+  `DownedRules.respawn_clear_r()` (the reach, was 4 m) of clear ground.
   **Exception (coordinator, 2026-11-24, from bot evidence: a solo pilot lost a defend because the relay died during
   the walk back)**: when the deck the pilot went down on has an ACTIVE defend or hold objective, the respawn lands
   60-90 m from that objective's site (`RESPAWN_NEAR_TRIES`: 75 m first, then 60, then 90; 8 bearings each, starting

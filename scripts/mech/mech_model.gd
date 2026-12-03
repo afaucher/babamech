@@ -86,6 +86,7 @@ var _fan_tilt_l := Vector2.ZERO        ## (forward, outward) tilt of each main f
 var _fan_tilt_r := Vector2.ZERO
 var _legs_t := 0.0                     ## 0 dangle (flying) .. 1 stand (landed)
 var _bank := Vector2.ZERO              ## (roll + = right side down, pitch + = nose up), rad
+var _fan_broken := [false, false]      ## [left, right]: that fan is destroyed (bent guard, jammed rotor; set_fans_broken)
 
 
 ## Authority (scripts/net/net.gd): who it is (head, chassis, loadout, accent, leg shape) is fixed at spawn from the crew
@@ -97,7 +98,7 @@ func net_fields() -> Dictionary:
 		"_t": Net.LOCAL, "_body": Net.LOCAL, "_legs": Net.LOCAL, "_hip_height": Net.LOCAL, "_ext_legs": Net.LOCAL,
 		"_ext_body_offset": Net.LOCAL, "_ext_body_rot": Net.LOCAL, "_leg_yaw": Net.LOCAL, "_pelvis": Net.LOCAL,
 		"show_drafts": Net.LOCAL, "_hover": Net.LOCAL, "_fan_spin": Net.LOCAL, "_rotor_angle": Net.LOCAL,
-		"_fan_tilt_l": Net.LOCAL, "_fan_tilt_r": Net.LOCAL, "_legs_t": Net.LOCAL, "_bank": Net.LOCAL}
+		"_fan_tilt_l": Net.LOCAL, "_fan_tilt_r": Net.LOCAL, "_legs_t": Net.LOCAL, "_bank": Net.LOCAL, "_fan_broken": Net.LOCAL}
 
 
 func _init() -> void:
@@ -138,6 +139,7 @@ func _apply_chassis_defaults() -> void:
 		if not str(p["id"]) in ["body", "head", "gait"]:
 			params[p["id"]] = p["value"]
 	leg_bend = float(parts()["bend"])
+	_fan_broken = [false, false]
 	if is_hover():
 		_hover_from_params()
 
@@ -598,6 +600,39 @@ func step_fans(delta: float) -> void:
 	_rotor_angle = fposmod(_rotor_angle + _fan_spin * TAU * delta, TAU)
 
 
+## A destroyed fan shows it (chassis-rules.md, Wasp fan damage): its guard swaps to the bent ring (ChassisParts fans
+## "ring_broken") and its rotor stops dead, jammed off its axis (fans "jam"); false puts the whole fan back. Called with
+## the fan components' state (PlayerTarget.sync_fans: leg_l / leg_r at 0 HP, mirrored on puppets), so every machine
+## shows it; a revive, repair or redeploy restores it. Nothing on a biped.
+func set_fans_broken(left: bool, right: bool) -> void:
+	if not is_hover():
+		return
+	var changed := left != bool(_fan_broken[0]) or right != bool(_fan_broken[1])
+	_fan_broken = [left, right]
+	if changed:
+		_apply_fan_rings()
+		pose()
+
+
+## True while that fan (side -1 left, +1 right) shows destroyed.
+func fan_broken(side: int) -> bool:
+	return bool(_fan_broken[0 if side < 0 else 1])
+
+
+## Each fan's guard mesh for its broken state (after a build or a change).
+func _apply_fan_rings() -> void:
+	var f: Dictionary = parts().get("fans", {})
+	for i in 2:
+		var fan := _hover.get("fan_" + ("l" if i == 0 else "r")) as Node3D
+		var ring := fan.get_node_or_null("Ring") as MeshInstance3D if fan != null else null
+		if ring == null:
+			continue
+		var part := str(f.get("ring_broken", f["ring"])) if bool(_fan_broken[i]) else str(f["ring"])
+		ring.mesh = ChassisParts.mesh(part)
+		if art == "lowpoly":
+			LowPolyMaterials.apply_accent(ring, accent)
+
+
 ## Tilt the main fans on their gimbals (rad): tilt.x forward (+ = the ring's front edge down: thrust forward; opposite
 ## signs left / right yaw the chassis), tilt.y outward (+ = the ring's outer edge down; strafing right is the left fan +,
 ## the right fan -). `side` -1 / +1 tilts one fan, 0 both. Clamped to the chassis' tilt ellipse (ChassisParts
@@ -712,6 +747,8 @@ func _build_hover(chassis: Node3D, pa: Dictionary) -> void:
 		_hover["hip_" + tag] = hip
 		_hover["knee_" + tag] = knee
 		_hover["ankle_" + tag] = ankle
+	if bool(_fan_broken[0]) or bool(_fan_broken[1]):
+		_apply_fan_rings()
 
 
 func _part(part: String, node_name: String, scl: Vector3) -> MeshInstance3D:
@@ -731,11 +768,13 @@ func _pose_hover() -> void:
 	_body.position = Vector3(0, _hip_height + bob, 0)
 	_body.rotation = Vector3(_bank.y, 0.0, -_bank.x)
 	var a := WaspMeshes.leg_angles(_legs_t)
+	var jam: Vector2 = (parts()["fans"] as Dictionary).get("jam", Vector2.ZERO)
 	for side: float in [-1.0, 1.0]:
 		var tag := "l" if side < 0.0 else "r"
 		var tilt := _fan_tilt_l if side < 0.0 else _fan_tilt_r
 		(_hover["fan_" + tag] as Node3D).rotation = Vector3(-tilt.x, 0.0, -tilt.y * side)
-		(_hover["rotor_" + tag] as Node3D).rotation = Vector3(0.0, _rotor_angle * side, 0.0)
+		(_hover["rotor_" + tag] as Node3D).rotation = Vector3(jam.y, jam.x * side, 0.0) if fan_broken(int(side)) \
+			else Vector3(0.0, _rotor_angle * side, 0.0)
 		(_hover["hip_" + tag] as Node3D).rotation = Vector3(-a.x, 0, 0)
 		(_hover["knee_" + tag] as Node3D).rotation = Vector3(a.x + a.y, 0, 0)
 		(_hover["ankle_" + tag] as Node3D).rotation = Vector3(a.z - a.y, 0, 0)

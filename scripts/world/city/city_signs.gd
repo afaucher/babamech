@@ -30,11 +30,13 @@ const OVER_SHARE := 0.75             ## its panel is this share of the gate's wi
 const OVER_U := Vector2(0.4, 0.8)    ## ... with its glyph unit in this range (numeral 4-8 m) ...
 const OVER_TOP := 4.0                ## ... and its top this far under the ceiling (the girders)
 
-const LIFT_U := 0.36                 ## lift signs: numeral 3.6 m, the panel's bottom over the 9 m doorway
-const LIFT_BOTTOM := 10.4
+const LIFT_U := 0.36                 ## lift signs: numeral 3.6 m, the panel's bottom 0.6 m over the doorway's hazard frame
+const LIFT_BOTTOM := CityBuildings.LIFT_DOOR_H + CityBuildings.LIFT_FRAME + 0.6     ## (14.4 over the 13 m doorway, W1.6; was 10.4)
 const LIFT_Z := Vector2(0.3, 0.9)    ## the lift panel's back and face, out of the core's face (pilasters 0.5, channel 0.62)
-const HANG_U := 0.4                  ## hung signs: numeral 4 m, the panel's bottom 10 m up (over a mech)
-const HANG_BOTTOM := 10.0
+const HANG_U := 0.4                  ## hung signs: numeral 4 m, the panel's bottom HANG_BOTTOM up
+## The hung panel's bottom over the deck's floor: the crew clearance + 0.5 m (it hangs over a ramp's cut, where the
+## ribbon is below the floor, or over the road past a ramp's foot; 10 m until 2026-11-29: every mech's head went through it).
+const HANG_BOTTOM := CityPlan.CREW_CLEAR + 0.5
 const HANG_IN := 4.0                 ## m from a ramp's mouth into the cut (top deck) / past its foot (lower deck)
 const HANG_SLIDE := 4.0              ## a hung sign under a ceiling opening moves this much further out, up to
 const HANG_SLIDES := 9               ## this many times (else none)
@@ -149,7 +151,9 @@ static func _over_gate(plan: CityPlan, geo: CityGeo, w: Dictionary, g: Dictionar
 	var at := float(w["at"])
 	var inward := -1.0 if side % 2 == 0 else 1.0
 	var mid := (float(g["a"]) + float(g["b"])) * 0.5
-	var bottom := maxf(float(g["h"]) + OVER_CLEAR, OVER_MIN)
+	# The bunker frame scales with the gate's height (MissionGateDoor.road_config: the 13 m cargo door's lintel and beacons
+	# are 1.44 times a 9 m door's), so the clearance does too (5.7 m over a 9 m gate, 8.2 m over the cargo door).
+	var bottom := maxf(float(g["h"]) * (1.0 + OVER_CLEAR / CityWalls.ROAD_DOOR_H), OVER_MIN)
 	var cw := content_w({"number": n})
 	var fp1 := footprint(1.0, cw)      # per unit of u
 	var u := clampf((float(g["b"]) - float(g["a"])) * OVER_SHARE / fp1.x, OVER_U.x, OVER_U.y)

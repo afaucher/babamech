@@ -32,8 +32,8 @@ static func make(head: String = "chicken", chassis: String = "strider", loadout:
 	var audio := MechAudio.new()
 	audio.name = "Audio"
 	m.add_child(audio)
-	# The chassis' movement numbers and capsule (MechCatalog "movement": the Strider's r 2.2 / h 8, the Bulwark's r 3.6 / h 8),
-	# the same on every machine (puppets too): the crew entry carries the chassis id.
+	# The chassis' movement numbers, its walking capsule and its shell (MechCatalog "THE COLLIDER", MechFit), the same on
+	# every machine (puppets too): the crew entry carries the chassis id, the shell is derived from the art.
 	m.apply_chassis(chassis, drafts)
 	m.ready.connect(func() -> void:
 		if drafts:

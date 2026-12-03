@@ -22,6 +22,7 @@ const PANEL_W := 560.0           ## the menu panel's width on the 1600x900 canva
 const PANEL_MIN := 500.0         ## ... never narrower (a 1280x720 or 1024x768 window: the canvas is the window)
 const PANEL_MAX := 620.0         ## ... never wider (ultrawide)
 const WIDE_PANEL := 820.0        ## the hangar / settings in two columns (wide()): 780 px of bay left on 1600x900
+const WIDE_MIN := 700.0          ## two columns need at least this much panel (beside a BAY_ASPECT bay)
 const BAY_ASPECT := 0.78         ## the bay preview's narrowest width / height (the 4-mech frame leaves the bay below ~0.72)
 const PANEL_FLOOR := 420.0       ## the panel never gets narrower than this (a 1024x768 window); rows stack below NARROW
 const NARROW := 480.0            ## a panel narrower than this stacks its rows (label above the control)
@@ -37,7 +38,6 @@ var screen := ""
 var settings: Dictionary = {}
 var left_panel: PanelContainer   ## the menu panel (its width follows the canvas: panel_width)
 var _into: Container             ## the column the widget helpers add to while a screen is built in columns (_box)
-var slot_details: Dictionary = {}   ## hangar: hardpoint id -> the Label under its picker (the weapon's numbers)
 var stage: MechStage
 var panel_box: VBoxContainer
 var footer: VBoxContainer       ## pinned below panel_box's scroll (the screen's main actions)
@@ -212,7 +212,7 @@ func _exit_tree() -> void:
 ## the hangar and settings in two columns (WIDE_PANEL) when the bay keeps at least BAY_MIN beside them (wide()).
 func panel_width() -> float:
 	var c := get_viewport_rect().size if is_inside_tree() else Vector2(UiScale.BASE)
-	var w := WIDE_PANEL if wide() else clampf(roundf(c.x * 0.35), PANEL_MIN, PANEL_MAX)
+	var w := minf(WIDE_PANEL, c.x - BAY_ASPECT * c.y) if wide() else clampf(roundf(c.x * 0.35), PANEL_MIN, PANEL_MAX)
 	# The bay preview keeps at least BAY_ASPECT (width / height): narrower, its 4-mech frame backs out of the bay.
 	return maxf(minf(w, c.x - BAY_ASPECT * c.y), PANEL_FLOOR)
 
@@ -224,7 +224,9 @@ func wide() -> bool:
 	if not (screen in WIDE_SCREENS) or not is_inside_tree():
 		return false
 	var c := get_viewport_rect().size
-	return c.x - WIDE_PANEL >= BAY_ASPECT * c.y
+	var room := minf(WIDE_PANEL, c.x - BAY_ASPECT * c.y)
+	# The hangar from WIDE_MIN (1280x720: 718 px); settings' label + picker rows need the full WIDE_PANEL.
+	return room >= (WIDE_MIN if screen == "hangar" else WIDE_PANEL)
 
 
 ## Where the widget helpers add to: the current column while a screen is built in columns, else the panel.
@@ -298,11 +300,12 @@ func show_screen(s: String) -> void:
 	resolution_pick = null
 	resolution_ids = []
 	btn_next = null
-	slot_details.clear()
 	if s != "debrief":
 		_close_debrief()
+	_hide_spec()
 	panel_box.visible = true
 	_into = null
+	_section_gap = 10
 	if left_panel != null:
 		left_panel.custom_minimum_size.x = panel_width()   # this screen's width (two columns or one)
 	match s:
@@ -320,14 +323,14 @@ func show_screen(s: String) -> void:
 func _build_main() -> void:
 	_title("BABAMECH", 56)
 	_text("Co-op mech combat in a ring habitat.", 16, Color(0.7, 0.72, 0.75))
-	_gap(18)
+	_gap(6)
 	btn_play = _button("Play / Host", _on_play)
 	btn_join = _button("Join", _on_join)
 	_button("Test drive", func() -> void: get_tree().change_scene_to_file(MissionScene.SCENE))
 	btn_settings = _button("Settings", func() -> void: show_screen("settings"))
 	btn_lab = _button("Lab", _on_lab)
 	btn_quit = _button("Quit", func() -> void: get_tree().quit())
-	_gap(18)
+	_gap(6)
 	_text("Pilot: %s   Head: %s" % [Session.display_name("Pilot"), MechCatalog.head_name(Session.local_head())], 16)
 	_text("Steam: %s" % ("online" if Session.steam_available() else "not running (Play hosts over LAN, Join looks on this PC)"),
 		NOTE_FONT, Color(0.6, 0.62, 0.65))
@@ -443,12 +446,14 @@ func _build_hangar() -> void:
 	if wide():
 		cols = _columns()
 		_into = cols[0]
-	_title("Hangar", 40)
+	var compact := not cols.is_empty() and panel_width() < WIDE_PANEL - 1.0   # 1280x720: tighter, to fit 720 px
+	_section_gap = 4 if not cols.is_empty() else 10
+	_title("Hangar", 32 if compact else 40)
 	if cols.is_empty():
 		_text("Pre-mission: pick your mech and loadout.", 17, Color(0.7, 0.72, 0.75))
 	_section("Crew")
 	crew_list = VBoxContainer.new()
-	crew_list.add_theme_constant_override("separation", 6)
+	crew_list.add_theme_constant_override("separation", 2 if compact else 6)
 	_box().add_child(crew_list)
 	_fill_crew()
 	var client_ff := Session.online() and not Session.hosting
@@ -461,7 +466,8 @@ func _build_hangar() -> void:
 	ff_check.tooltip_text = "The host's choice for the whole crew." if client_ff else "Your shots can hurt your crew."
 	_row("Friendly fire", ff_check)
 	_mark_friendly_fire()
-	_section("Mech")
+	if not compact:   # (compact: the Chassis row names itself)
+		_section("Mech")
 	chassis_pick = _option(MechCatalog.CHASSIS_ORDER.map(func(c: String) -> String: return str(MechCatalog.chassis(c)["name"])),
 		MechCatalog.CHASSIS_ORDER.find(str(settings["chassis"])),
 		func(i: int) -> void:
@@ -494,65 +500,155 @@ func _build_hangar() -> void:
 			_push_profile()
 			_update_stats()
 			_refresh_stage()
-			_play_mount_sfx(chosen)
-			if slot_details.has(hp_id):
-				(slot_details[hp_id] as Label).text = weapon_detail(chosen, key))
+			_play_mount_sfx(chosen))
 		for i in ids.size():
 			pick.set_item_tooltip(i, _weapon_tip(str(ids[i])))
 		weapon_picks[hp_id] = pick
 		_stacked(str(hp["label"]), pick)   # the picker gets the column's full width: its labels never clip
-		var detail := _text(weapon_detail(str(loadout.get(hp_id, "")), key), NOTE_FONT, Color(0.66, 0.7, 0.74))
-		detail.name = "Detail_" + hp_id
-		slot_details[hp_id] = detail
+		_hook_specs(pick, ids, key)   # the specs show only while choosing (W1.9): a card beside the open list
 	if cols.is_empty():
 		_gap(4)
 		_box().add_child(stats_label)
-	else:   # the loadout totals stay with the mech; the loadout column holds only the slots
-		cols[0].add_child(stats_label)
+	else:   # the loadout totals under the slots
+		cols[1].add_child(stats_label)
 	_into = null
 	_update_stats()
 	if note != "":
 		_text(note, NOTE_FONT, Color(1.0, 0.75, 0.4))
 	var client := Session.online() and not Session.hosting
-	btn_launch = _button("Waiting for the host to launch" if client else "Launch mission", _on_launch, footer)
-	btn_launch.disabled = client
-	# Secondary actions share one row under Launch (denser footer).
+	# One footer row: Launch, then Invite / Settings / Leave (W1.9: compact).
 	var actions := HBoxContainer.new()
 	actions.name = "Actions"
 	actions.add_theme_constant_override("separation", 10)
 	footer.add_child(actions)
+	btn_launch = _button("Waiting for host" if client else "Launch mission", _on_launch, actions)
+	btn_launch.disabled = client
 	if Session.can_invite():
 		_button("Invite", func() -> void: Session.invite_crew(), actions).tooltip_text = "Invite Steam friends to the crew."
 	_button("Settings", func() -> void: show_screen("settings"), actions)
 	btn_leave = _button("Leave crew" if Session.online() else "Back", _on_leave, actions)
 	for b: Node in actions.get_children():
 		(b as Control).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn_launch.size_flags_stretch_ratio = 1.6
 
 
-## A loadout slot's numbers, shown whole under its picker (hangar rescale: the picker's own text is short): damage (x
-## salvo), fire rate, range, ammo, heat; equipment: its key, heat per use, charges, or what a passive item does.
-static func weapon_detail(w: String, key: int = 5) -> String:
+## A weapon's specs, one per line, shown in the spec card while its picker is open (W1.9): damage (x salvo), fire rate,
+## range, ammo, heat; equipment: its key, heat per use and charges, or what a passive item does.
+static func weapon_specs(w: String, key: int = 5) -> Array[String]:
+	var out: Array[String] = []
 	if w == "":
-		return "Empty slot."
+		out.append("Leave the slot empty: no weight, no heat.")
+		return out
 	var d := MechCatalog.weapon(w)
+	out.append("Weight %s t" % _num(float(d["weight"])))
 	if MechCatalog.is_equipment(w):
 		if str(d.get("equipment", "")) == "passive":
-			return "%.0f t. %s" % [float(d["weight"]), str(d.get("note", "")).trim_suffix(".")]
-		return "%.0f t, key %d, %.0f heat per use, %d per mission." % [float(d["weight"]), key, float(d["active_heat"]),
-			int(d.get("charges", 0))]
-	var parts: Array = []
+			out.append(str(d.get("note", "")).trim_suffix("."))   # "Passive: +3 heat/s cooling"
+			return out
+		out.append("Key %d, %s heat per use" % [key, _num(float(d["active_heat"]))])
+		out.append("%d per mission" % int(d.get("charges", 0)))
+		return out
 	var dmg := float(d.get("damage", 0.0))
 	var salvo := int(d.get("salvo", 1))
-	parts.append(("%s x%d dmg" % [_num(dmg), salvo]) if salvo > 1 else ("%s dmg" % _num(dmg)))
+	out.append(("Damage %s x%d" % [_num(dmg), salvo]) if salvo > 1 else ("Damage %s" % _num(dmg)))
 	if float(d.get("rate", 0.0)) > 0.0:
-		parts.append("%s/s" % _num(float(d["rate"])))
+		out.append("Rate %s per s" % _num(float(d["rate"])))
 	if float(d.get("range", 0.0)) > 0.0:
-		parts.append("%.0f m" % float(d["range"]))
+		out.append("Range %.0f m" % float(d["range"]))
 	var ammo := int(d.get("ammo", -1))
-	parts.append("ammo %s" % ("unlimited" if ammo < 0 else str(ammo)))
-	parts.append("%s heat/s, %s per shot" % [_num(float(d["passive_heat"])), _num(float(d["active_heat"]))])
-	return "  ".join(parts)
+	out.append("Ammo %s" % ("unlimited" if ammo < 0 else str(ammo)))
+	out.append("Heat %s/s, %s per shot" % [_num(float(d["passive_heat"])), _num(float(d["active_heat"]))])
+	return out
 
+
+## The spec card (W1.9): while a loadout picker's list is open, the highlighted (hovered / keyboard) item's specs show
+## in a card over the bay beside the panel; it hides when the list closes. Nothing under the slots after choosing.
+func _hook_specs(pick: OptionButton, ids: Array, key: int) -> void:
+	var pm := pick.get_popup()
+	pm.about_to_popup.connect(func() -> void:
+		_spec_open = {"pm": pm, "ids": ids, "key": key, "pick": pick, "shown": -2}
+		_show_spec(str(ids[maxi(pick.selected, 0)]), key, pick))
+	pm.popup_hide.connect(func() -> void:
+		_spec_open = {}
+		_hide_spec())
+
+
+## The open list's highlighted item, followed every frame: PopupMenu's id_focused fires for keyboard moves but not for a
+## mouse hover, while get_focused_item() reports both (the hover IS the focused item).
+var _spec_open: Dictionary = {}
+
+func _process(_delta: float) -> void:
+	if _spec_open.is_empty():
+		return
+	var pm := _spec_open["pm"] as PopupMenu
+	if not is_instance_valid(pm) or not pm.visible:
+		return
+	var i := pm.get_focused_item()
+	if i == int(_spec_open["shown"]):
+		return
+	_spec_open["shown"] = i
+	var ids: Array = _spec_open["ids"]
+	var pick := _spec_open["pick"] as OptionButton
+	var at := i if i >= 0 and i < ids.size() else maxi(pick.selected, 0)   # nothing highlighted: the current pick
+	_show_spec(str(ids[at]), int(_spec_open["key"]), pick)
+
+
+var spec_card: PanelContainer   ## the open picker's spec card (null until first shown)
+var spec_title: Label
+var spec_lines: Label
+var spec_note: Label
+const SPEC_W := 340.0
+
+
+func _show_spec(w: String, key: int, pick: Control) -> void:
+	if spec_card == null or not is_instance_valid(spec_card):
+		spec_card = PanelContainer.new()
+		spec_card.name = "SpecCard"
+		spec_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		spec_card.top_level = true
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0.08, 0.09, 0.115, 0.97)
+		sb.border_color = Color(0.9, 0.48, 0.12)
+		sb.set_border_width_all(2)
+		sb.set_content_margin_all(16)
+		spec_card.add_theme_stylebox_override("panel", sb)
+		var col := VBoxContainer.new()
+		col.add_theme_constant_override("separation", 6)
+		spec_card.add_child(col)
+		spec_title = Label.new()
+		spec_title.add_theme_font_size_override("font_size", 20)
+		spec_title.add_theme_color_override("font_color", Color(0.95, 0.6, 0.2))
+		col.add_child(spec_title)
+		spec_lines = Label.new()
+		spec_lines.add_theme_font_size_override("font_size", 17)
+		spec_lines.add_theme_constant_override("line_spacing", 3)
+		spec_lines.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		spec_lines.custom_minimum_size.x = SPEC_W - 32.0   # wrap width known up front (else it measures at 0 width)
+		col.add_child(spec_lines)
+		spec_note = Label.new()
+		spec_note.add_theme_font_size_override("font_size", NOTE_FONT)
+		spec_note.add_theme_color_override("font_color", Color(0.66, 0.7, 0.74))
+		spec_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		spec_note.custom_minimum_size.x = SPEC_W - 32.0
+		col.add_child(spec_note)
+		add_child(spec_card)
+	spec_title.text = "Empty slot" if w == "" else str(MechCatalog.weapon(w)["name"])
+	spec_lines.text = "\n".join(weapon_specs(w, key))
+	spec_note.text = _weapon_tip(w) if w != "" and not (MechCatalog.is_equipment(w) and str(MechCatalog.weapon(w).get("equipment", "")) == "passive") else ""
+	spec_note.visible = spec_note.text != ""
+	spec_card.custom_minimum_size = Vector2(SPEC_W, 0)
+	spec_card.size = Vector2(SPEC_W, 0)
+	spec_card.reset_size()
+	var canvas := get_viewport_rect().size
+	var x := left_panel.size.x + 20.0 if left_panel != null else 600.0
+	var y := clampf(pick.get_global_rect().position.y, 16.0, maxf(canvas.y - spec_card.get_combined_minimum_size().y - 16.0, 16.0))
+	spec_card.position = Vector2(minf(x, canvas.x - SPEC_W - 16.0), y)
+	spec_card.visible = true
+
+
+func _hide_spec() -> void:
+	if spec_card != null and is_instance_valid(spec_card):
+		spec_card.visible = false
 
 static func _num(v: float) -> String:
 	return str(roundi(v)) if is_equal_approx(v, roundf(v)) else "%.1f" % v
@@ -1001,6 +1097,8 @@ func _fill_crew() -> void:
 			var rm := Button.new()
 			rm.name = "RemoveBot%d" % -id
 			rm.text = "Remove"
+			rm.add_theme_font_size_override("font_size", 16)
+			rm.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 			rm.pressed.connect(func() -> void:
 				_play_ui("ui.back")
 				Session.remove_bot(id))
@@ -1108,8 +1206,11 @@ func _text_into(box: Container, t: String, size_: int, col: Color) -> Label:
 	return l
 
 
+var _section_gap := 10   ## the space above a section head (the two-column hangar uses less)
+
+
 func _section(t: String) -> void:
-	_gap(10)
+	_gap(_section_gap)
 	_text(t.to_upper(), SECTION_FONT, Color(0.9, 0.48, 0.12))
 
 

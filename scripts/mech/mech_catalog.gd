@@ -128,7 +128,8 @@ const CHASSIS := {
 		## cruise 16 / boost 24 m/s forward and sideways alike (strafe_scale 1), accel 22, a half turn in 1.2 s (turn_rate
 		## pi / 1.2), climb / descend 9 m/s (climb_rate) eased at climb_accel 18, a light-hovercraft drift with no input
 		## (hover_drag 0.6 /s x speed + hover_brake 3 m/s^2: from cruise it stops in ~2.4 s over ~15 m), holds at least
-		## hover_height 3 m above the surface under it, looks hover_ahead 1.2 s ahead for a rising roof. Heat: walk_heat at
+		## hover_height 3 m above the surface under it, looks hover_ahead 1.6 s ahead for a rising roof (1.2 until W1.1,
+		## 2026-11-28: the hold now aims only hover_height over a roof, so it must start up earlier). Heat: walk_heat at
 		## cruise .. run_heat at boost or a full climb, nothing hovering in place, cooling x landed_cooling 1.5 landed.
 		## reboot_heat 30 (a third of its 90 cap, as the Strider's 35 of 100). Capsule r 2.2 (the Strider's: it fits the same
 		## alleys) x 5 m. Not used by the hover branch (kept so the shared keys stay complete): climb_speed (the walkers'
@@ -138,7 +139,7 @@ const CHASSIS := {
 			"walk_heat": 2.5, "run_heat": 9.0, "reboot_heat": 30.0, "reboot_time": 1.2, "safe_land_speed": 10.0,
 			"hard_land_speed": 18.0, "auto_land_speed": 16.0, "capsule_radius": 2.2, "capsule_height": 5.0,
 			"climb_rate": 9.0, "climb_accel": 18.0, "hover_drag": 0.6, "hover_brake": 3.0, "hover_height": 3.0,
-			"hover_ahead": 1.2, "landed_cooling": 1.5},
+			"hover_ahead": 1.6, "landed_cooling": 1.5},
 	},
 }
 ## The hangar's chassis, in display order (each pilot picks their own).
@@ -157,6 +158,36 @@ const MOVEMENT_KEYS := ["walk_speed", "run_speed", "strafe_scale", "accel", "tur
 ## The extra keys of a hover chassis' "movement" block (MechController.apply_chassis applies them when the entry's "move" is
 ## "hover"; MechController's hover branch reads them).
 const HOVER_KEYS := ["climb_rate", "climb_accel", "hover_drag", "hover_brake", "hover_height", "hover_ahead", "landed_cooling"]
+## THE COLLIDER (user 2026-11-29 "Lets do jolt+tight"; MechFit, docs/design/chassis-concepts/build/hitboxes/fit_report.md).
+## A mech's movement collider is derived from its art on every machine (nothing streamed): a walking capsule fitted to the
+## lower body (stepping, floor snap, slopes) and one box per rigid part (hull, nose, pods, mounts, the pilot's head, the
+## fans, the back items) riding its part's node as the rig poses it; legs, twisting hips and the guns on side / shoulder /
+## belly / stub / chin hardpoints stay outside (rule 5.4). The "movement" block's capsule_radius / capsule_height are NOT
+## that capsule: they are the older, wider planning numbers bots, sites and LOS probes still read (walk_capsule(id) is
+## the live one). tests/test_mech_envelope.gd guards the shell against the posed meshes.
+
+
+## The movement collider's worst-case bounds in the mech's local frame (feet = 0, +Y up, -Z forward: position.z is the
+## front, end.z the back): the walking capsule and every shell box over every pilot head, every back item and every pose
+## the body takes (a walker's full run lean in any direction, sway and bob; the Wasp's bank and fan tilt). MechFit.envelope.
+static func body_box(id: String, drafts: bool = false) -> AABB:
+	return MechFit.envelope(_fit_id(id, drafts))["box"]
+
+
+## The farthest the movement collider reaches from the capsule's (up) axis in the same worst case (m): the half-width a
+## mech needs turning on the spot (two mechs' axes need twice it between them). MechFit.envelope.
+static func body_reach(id: String, drafts: bool = false) -> float:
+	return float(MechFit.envelope(_fit_id(id, drafts))["reach"])
+
+
+## The live walking capsule (radius, height; bottom at the feet) with the default loadout: MechFit's fit to the lower
+## body, what MechController.apply_chassis builds (not the movement block's capsule_radius / capsule_height).
+static func walk_capsule(id: String, drafts: bool = false) -> Vector2:
+	return MechFit.envelope(_fit_id(id, drafts))["capsule"]
+
+
+static func _fit_id(id: String, drafts: bool) -> String:
+	return id if CHASSIS.has(id) or (drafts and DRAFT_CHASSIS.has(id)) else "strider"
 
 ## Combat stats (docs/design/weapons.md §3; first pass, tuned in the `weapon_range` lab). Every weapon has (WEAPON_STATS):
 ##   kind, damage (per hit), rate (shots/s; inside a salvo for salvo weapons), salvo (shots per trigger cycle), reload

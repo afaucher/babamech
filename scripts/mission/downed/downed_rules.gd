@@ -48,7 +48,12 @@ const RESPAWN_NEAR_TRIES := [75.0, 60.0, 90.0]
 const RESPAWN_ENEMY_CLEAR := 40.0  ## m: no live enemy this close to the respawn spot (when a candidate allows it)
 const RESPAWN_ZONE_MARGIN := 10.0  ## m kept outside the objective's radius / zone
 const RESPAWN_SNAP_REACH := 8.0    ## m a candidate may slide to clear ground
-const RESPAWN_CLEAR_R := 4.0       ## m of clear ground round the spot (a mech is 4.4 m across)
+## m of clear ground round a respawn spot (SiteFit.snap's disc) and round every spot the crew respawns on: the widest
+## chassis' collider reach (widest_reach), so the whole shell of any mech turns there. Was 4.0 ("a mech is 4.4 m
+## across") before the Jolt + tight collider (2026-11-30).
+const RESPAWN_CLEAR_MIN := 4.0
+## m kept between two crew seats' respawn spots on top of two widest half-widths (DownedCrew.seat_apart).
+const SEAT_GAP := 1.0
 const REVIVER := "repair_drone"   ## the equipment that revives (back mount)
 const ACTION := "respawn"         ## the input action held to respawn (only has an effect while downed)
 const KEY := KEY_SPACE            ## its default key (thrusters while standing: the action does nothing then)
@@ -68,6 +73,22 @@ static func ensure_input() -> void:
 ## The key's name for the HUD ("SPACE").
 static func key_name() -> String:
 	return OS.get_keycode_string(KEY).to_upper()
+
+
+## The widest crew mech's collider, worst case over every playable chassis, head, back item and pose: Vector3(turning
+## reach from the up axis: CrewBody.widest_reach; top above the feet: CrewBody.widest_box; the widest walking capsule's
+## radius: MechCatalog.walk_capsule). A respawn spot is one rule for every chassis, so it never depends on who respawns.
+## CrewBody and the catalog statics build their models once and cache; plan-time math, never per frame.
+static func widest_body() -> Vector3:
+	var out := Vector3(CrewBody.widest_reach(), CrewBody.widest_box().end.y, 0.0)
+	for id: String in MechCatalog.CHASSIS_ORDER:
+		out.z = maxf(out.z, MechCatalog.walk_capsule(id).x)
+	return out
+
+
+## m of clear ground round a respawn spot: the widest reach, at least RESPAWN_CLEAR_MIN.
+static func respawn_clear_r() -> float:
+	return maxf(RESPAWN_CLEAR_MIN, widest_body().x)
 
 
 ## Seconds a downed bot waits before it takes the respawn path.

@@ -5,8 +5,9 @@ const QUIET_SECTION := true   # TEST-ONLY QuietSectionFixture (docs/testing.md "
 ## through Session as the hangar sets it):
 ##  - every SHAFT: hovering over its opening on the upper deck it descends straight down through it and lands on the deck
 ##    below, then climbs straight back up through it onto the upper deck's level;
-##  - every RAMP: from the flat before its top it flies forward down the slope onto the deck below (the height hold
-##    follows the slope under the deck above), turns round and flies back up onto the upper deck.
+##  - every RAMP: from the flat before its top it flies forward down the slope onto the deck below (the pilot follows
+##    the slope down with Ctrl: since W1.1 the hold keeps its height above the deck floor over the ramp's hole), turns
+##    round and flies back up onto the upper deck (the rising slope ahead lifts the hold by itself).
 ## Every deck pair (k, k+1) has at least one connector the Wasp crossed both ways, so it can fly from the entry deck to
 ## every deck. Lifts are not flown (the car's doors are the walkers' way; a Wasp takes the shaft or ramp next to it).
 
@@ -102,6 +103,7 @@ func _shaft(td: MissionScene, ci: int, k: int, to: int, seed_: int) -> bool:
 	print("  seed %d shaft %d (%.0f x %.0f m): down %s at deck %d after %.1f s" % [seed_, ci, r.size.x, r.size.y, str(down), td.stack.deck_at(m.global_position), n / 60.0])
 	if not check(down, "seed %d shaft %d: the Wasp descends through it onto deck %d" % [seed_, ci, to]):
 		return false
+	near(m.deck_height(), 0.0, 0.3, "seed %d shaft %d: landed, deck_height is measured from deck %d's floor (%.2f)" % [seed_, ci, to, m.deck_height()])
 	m.climb_input = 1.0
 	n = 0
 	while n < STEP_LIMIT and td.stack.deck_at(m.global_position) != k:
@@ -128,7 +130,7 @@ func _ramp(td: MissionScene, ci: int, k: int, seed_: int) -> bool:
 	var a := td.stack.from_deck_arc(k, x, s_top - dn * 8.0, 3.0)
 	var b := td.stack.from_deck_arc(k + 1, x, s_foot + dn * 14.0, 0.0)
 	await _place(td, a, b - a)
-	var ok_down := await _fly_to(td, k + 1, b, 18.0)
+	var ok_down := await _fly_to(td, k + 1, b, 18.0, true)
 	print("  seed %d ramp %d: down %s (deck %d, %.1f m from the foot target)" % [seed_, ci, str(ok_down), td.stack.deck_at(m.global_position), m.global_position.distance_to(b)])
 	if not check(ok_down, "seed %d ramp %d: the Wasp flies down it onto deck %d" % [seed_, ci, k + 1]):
 		return false
@@ -140,7 +142,10 @@ func _ramp(td: MissionScene, ci: int, k: int, seed_: int) -> bool:
 
 
 ## Fly forward (steering the heading toward `goal`) until on deck `k` within `near` m of goal (ground distance).
-func _fly_to(td: MissionScene, k: int, goal: Vector3, near: float) -> bool:
+## `follow_down`: the pilot follows a descending ramp with Ctrl (the hold keeps its height above the deck floor and does
+## not sink into the ramp's hole by itself since W1.1): it descends while more than hover_height + 1 m over the surface.
+## Up a ramp nothing is needed: the rising surface ahead lifts the hold.
+func _fly_to(td: MissionScene, k: int, goal: Vector3, near: float, follow_down: bool = false) -> bool:
 	var m := td.mech
 	var n := 0
 	while n < STEP_LIMIT:
@@ -154,6 +159,8 @@ func _fly_to(td: MissionScene, k: int, goal: Vector3, near: float) -> bool:
 		var turn := f.normalized().signed_angle_to(flat.normalized(), u)
 		m.turn_input = clampf(-turn * 3.0, -1.0, 1.0)
 		m.move_input = Vector2(0, 1) if absf(turn) < 0.6 else Vector2.ZERO
+		if follow_down:
+			m.climb_input = -0.7 if m.altitude() > m.hover_height + 1.0 else 0.0
 		await get_tree().physics_frame
 		m.heat = 0.0
 		n += 1

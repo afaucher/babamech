@@ -51,11 +51,27 @@ const AVENUE_W := 20.0       ## four lanes + median
 const LOT_MAX := 26.0
 const LOT_MIN := 11.0
 const PILLAR_APRON := 4.0    ## a pillar tower's lot reaches this far past its structural core
-## A cross road may bridge a ramp's cut only where a mech walking down the ramp fits under it with a margin: the clear
-## height from the ramp's surface to the bridge's underside (bridge_clearance) is at least BRIDGE_CLEAR. MECH_TOP is the
-## mech's collision capsule top (MechSpawn: height 4.0 x mech_scale 2.0; the drawn mech is about 8 m too).
+## MECH_TOP is the mech's collision capsule top as the plan's walk-under rules use it (court_open, SiteFit's fit mask,
+## alley widths): what a mech cannot pass under at all.
 const MECH_TOP := 8.0
-const BRIDGE_CLEAR := MECH_TOP + 1.5
+## The crew clearance: nothing overhead lower than this above any surface a mech can walk, hover or be carried along
+## (docs/design/collision-survey.md "Overhead clearance"). It equals the crew-door clear height (13.0 m: the cargo / road
+## doors' and lift doorways' clear height, W1.6; the tallest chassis' visible top is about 12.0 m, a Wasp hovering at
+## 3.5 m). One source: SectionPlan.BRIDGE_CLEARANCE (owned by the section plan, which decides which cross roads bridge
+## a ramp's cut); this is its alias on the city side, so a stand-alone city plan reads the same number.
+const CREW_CLEAR := SectionPlan.BRIDGE_CLEARANCE
+## A cross road may bridge a ramp's cut only where a mech walking down the ramp fits under it: the clear height from the
+## ramp's surface (its highest point under the road: the road's edge nearer the head; the ribbon is level across) to the
+## bridge's underside (bridge_clearance) is at least BRIDGE_CLEAR. The ceiling parts over a ramp (CityStreets.ramp_low,
+## CityDistrict.over_ramp) and the hung deck signs (CitySigns.HANG_BOTTOM) read it too.
+const BRIDGE_CLEAR := CREW_CLEAR
+## HELD BACK (2026-11-29, a decision for the user): the clear height a downtown arcade's walk-under gallery needs
+## (arcade_ok). Every downtown deck's gallery is 9.75 m clear (h1 - FLOOR_H, band 1 at 13 m), so at CREW_CLEAR no deck
+## of sections 1-40 x 2 / 3 / 5 decks would carry a single arcade (296 of 296 downtown decks lose them;
+## tests/arcade_probe.gd): deleting a whole base kind is a visual change the user signs off. Until then arcades keep the
+## old rule (a mech's 8 m + 1.5 m) and stay under the crew clearance (docs/design/collision-survey.md "Overhead
+## clearance": options).
+const ARCADE_CLEAR := MECH_TOP + 1.5
 const STYLES := ["apartment", "office", "sage", "shops", "civic", "pillar", "tower"]
 const BANDS := {"apartment": [1, 3], "office": [2, 4], "sage": [1, 3], "shops": [0, 0], "civic": [1, 1], "pillar": [1, 1]}
 const SIDE_N: Array[Vector2] = [Vector2(1, 0), Vector2(-1, 0), Vector2(0, 1), Vector2(0, -1)]
@@ -1625,7 +1641,7 @@ func _dt_design_try(bi: int, pillars_here: Array, first: int) -> Dictionary:
 	var h0 := float(band_floors(0)) * FLOOR_H
 	var h1 := float(band_floors(1)) * FLOOR_H
 	var high := h1 > h0 + 0.1 and h1 <= stand_limit() + 0.01
-	var arcade_ok := high and h1 - FLOOR_H >= BRIDGE_CLEAR
+	var arcade_ok := high and h1 - FLOOR_H >= ARCADE_CLEAR
 	# Rooms twice: a lot whose room cannot hold a point is open ground, and no longer keeps its neighbours' rooms back;
 	# so is a lot past DT_MAX_SHAFTS (the tightest rooms first), which keeps sightlines between the towers.
 	for pass_ in 2:
@@ -3460,10 +3476,7 @@ func _grow_tier(i: int, t: int, side: int, d: float) -> void:
 # --- Mech sizes the graphs and fit rules use (CityGraphs, MissionProps) --------------------------------------
 
 const MECH_R := 2.2              ## the mech's collision capsule radius (walk_graph / court_open)
-## The WIDEST player chassis capsule radius (MechCatalog movement "capsule_radius": the Bulwark's 3.6 m; tests/test_site_fit
-## asserts it covers every chassis). Mission objective sites must be reachable by it (SiteFit.snap_fit); the
-## layout itself (walk_graph, court_open) still uses MECH_R.
-const MECH_R_MAX := 3.6
+## The widest crew mech is read from the shell: CrewBody.widest_half_width() / widest_reach() (scripts/world/crew_body.gd).
 const WALK_MARGIN := 1.0         ## a walk corridor is at least this much wider than the capsule
 const STEP_H := 0.5              ## anything up to this high is stepped onto, not walked round (curbs, courts: 0.2 m)
 

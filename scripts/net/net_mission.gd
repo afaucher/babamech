@@ -619,11 +619,21 @@ func _name_of(peer: int) -> String:
 	return str(peer)
 
 
-func _note(text: String) -> void:
+## PUBLIC: one line in this round's notes (NetTelemetry.note: the sidecar `<csv>.notes.txt` next to this machine's
+## telemetry CSV, "<host_time %.3f> <text>", stamped with the shared clock), also printed as "[Net] <text>" (so it lands in
+## godot.log and the round log). Any system may call it (Session.mission.note); call it on the HOST for crew-wide facts
+## (the host's file is the round's record). Never sends anything. Without telemetry (solo with no session, tests that turn
+## it off) only the print happens. Newlines in `text` are flattened to " | " (one note, one line).
+func note(text: String) -> void:
+	var line := text.replace("\r", "").replace("\n", " | ")
 	var s := _s()
-	print("[Net] ", text)
+	print("[Net] ", line)
 	if s != null and s.telemetry != null:
-		s.telemetry.note(s.host_time(), text)
+		s.telemetry.note(s.host_time(), line)
+
+
+func _note(text: String) -> void:
+	note(text)
 
 
 # --- Every frame -------------------------------------------------------------------------------------

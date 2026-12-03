@@ -1,4 +1,4 @@
-class_name MissionProps
+﻿class_name MissionProps
 extends RefCounted
 ## Shared presentation helpers for the pieces MissionWorld puts in the city for mission objectives phase 1
 ## (docs/design/city-ramps-and-stack.md "Mission world (phase 1)"): palette colours and emissive / matte materials, mesh and
@@ -70,6 +70,45 @@ static func body_like(d: CityDistrict, node_name: String) -> StaticBody3D:
 		b.collision_layer = col.collision_layer
 		b.collision_mask = col.collision_mask
 	return b
+
+
+## Split a barrier's collision into one body per shape: every CollisionShape3D of `body` but those in `keep` moves into a
+## StaticBody3D of its own (body's layer / mask, a sibling of body: "<body name>Part"), tagged col_kind `kind` (what the
+## collision survey would have called body's shapes). Jolt's shape casts (cast_motion: the mech's own probes, the camera,
+## test sweeps) skip every BODY they start inside, where GodotPhysics skips only that SHAPE: a capsule brushing one jamb
+## buttress of a door body went straight through its shut leaf and the wall slabs beside it (test_map_sealed under Jolt,
+## seed 403112). One shape a body keeps both engines the same: brushing a piece blinds a query to that piece alone.
+## `body` must have a parent.
+static func split_body(body: StaticBody3D, keep: Array, kind: String) -> void:
+	var parent := body.get_parent()
+	for c in body.get_children():
+		var cs := c as CollisionShape3D
+		if cs == null or keep.has(cs):
+			continue
+		var b := StaticBody3D.new()
+		b.name = str(body.name) + "Part"
+		b.collision_layer = body.collision_layer
+		b.collision_mask = body.collision_mask
+		b.transform = body.transform
+		cs.set_meta("col_kind", kind)
+		body.remove_child(cs)
+		b.add_child(cs)
+		parent.add_child(b)
+
+
+## The collision shapes of a barrier built by a door / lift (its body and the bodies split_body made of it), with their
+## transforms in the space of `d` (a door's parent district).
+static func barrier_shapes(owner: Node3D, d: Node3D) -> Array:
+	var out := []
+	for n in owner.find_children("*", "CollisionShape3D", true, false):
+		var xf := (n as Node3D).transform
+		var p := n.get_parent()
+		while p != null and p != d:
+			if p is Node3D:
+				xf = (p as Node3D).transform * xf
+			p = p.get_parent()
+		out.append([n, xf])
+	return out
 
 
 ## The frame CityWalls._gate builds gate g of wall w in (district-local): origin on the wall plane at the floor, in the

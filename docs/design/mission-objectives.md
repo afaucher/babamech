@@ -442,7 +442,8 @@ mission seed. `MissionPlan.make(sec, overrides)`; `checksum()` joins the load ba
 
 **Placement: reachable (R2.29, 2026-11-28).** Every placed objective site (flag mast, defend relay), every zone (the
 flag / defend zone round its site, the extraction hold zone), every supply depot and every pickup (none exist yet) stands
-where the widest mech (a disc of `CityPlan.MECH_R_MAX`) can walk to from the deck's arrival point (`SiteFit.arrival`: the
+where the widest mech (a disc of `CrewBody.widest_half_width()`, 5.02 m since the Jolt + tight collider; the legacy
+3.6 m `CityPlan.MECH_R_MAX` before) can walk to from the deck's arrival point (`SiteFit.arrival`: the
 entry gate on the entry deck, else the foot of the ramp landing there), measured by `SiteFit.reach_mask` (one flood per
 deck, cached on the deck's plan). "Reaches" means into the zone, not to its centre: flag / defend `SiteFit.FIT_GOAL` (0.9)
 x the radius, the hold zone 1 m inside its rect, a depot its stand spot within claim range. The plan picks sites from the
@@ -582,8 +583,11 @@ s to get the doors open. And waves will try to stop you"; "the crew walks out to
   Without an exit door on the deck (none on seeds 1-50) the rules' `walk_out` is off and the hold's completion wins
   (warning logged).
 - **Win**: "won" on the first evaluate where every STANDING crew entry is inside the exit bay and at least one stands.
-  Inside = `MissionWorld.bay_contains(door_exit, position).inside` AND depth behind the door plane >= the mech's capsule
-  radius (Strider 2.2 m, Bulwark 3.6 m: the whole hull is through). Downed pilots never block (they are recovered with
+  Inside = `MissionWorld.bay_contains(door_exit, position).inside` AND the whole hull is through: every floor corner
+  of the chassis' worst-case collider box (`MechCatalog.body_box`, turned with the mech) is behind the door plane
+  (`MissionFlow._in_exit`, since the Jolt + tight collider 2026-11-30; was depth >= the planning capsule radius 2.2 /
+  3.6 m). Backing in, the centre needs 3.62 m (Strider) / 4.14 m (Bulwark) / 2.66 m (Wasp); nose first 4.72 / 3.98 /
+  3.33 m (more turned, up to the box's half-diagonal). Downed pilots never block (they are recovered with
   the crew); a redeploying pilot is downed, so it does not block either (redeploy takes 3 + 5 s and lands 60-90 m from
   the zone, which counts as active through the walk-out). Enemies are never counted: one standing in the 14 m doorway
   cannot make the win impossible (the door never closes again).

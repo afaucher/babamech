@@ -61,6 +61,9 @@ const SCAN_WALK_HEADINGS := [0.0, 1.0, -1.0]  ## rad from its body facing while 
 const LOS_LOW_COVER_R := 15.0           ## m: a torso ray blocked this close to either end tries head / legs (low cover)
 const LOS_HEAD_UP := 2.6                ## m above a mech's torso centre (head, ~7 m off the floor)
 const LOS_LEGS_DOWN := 2.3              ## m below it (legs, ~2 m)
+const LOS_MECH_REACH := 0.5             ## m: a sight ray to a player mech (its own body excluded) stopped this close to the
+                                        ## aim point still sees it; anything nearer the eye (a wall beside the mech) blocks
+const LOS_REACH := 2.6                  ## m: the same for any other target (its body, if any, can still stop the ray)
 
 static var los_rays := 0                ## perception sight rays cast (all enemies; tests read it to bound the cost)
 
@@ -210,6 +213,8 @@ var _last_hit_dir := Vector3.ZERO
 var _wreck_cooled := false             ## wreck fx and motion all finished: the dead unit stops ticking
 var wreck := EnemyWreckFx.new(self)     ## flames, core glow, smoke (presentation)
 var _ray_query := PhysicsRayQueryParameters3D.new()  ## reused ray query (zero per-frame alloc)
+var _los_excl: Array[RID] = [RID()]    ## reused one-entry exclude list for a sight ray (the target's own body)
+var _no_excl: Array[RID] = []          ## reused empty exclude list (restored after the sight ray)
 # Stagger animation + the unit's seen motion (presentation only, every machine: docs in EnemyStaggerAnim / EnemyGait)
 var _stagger_anim := EnemyStaggerAnim.new()
 var _vis_prev := Vector3.ZERO       ## world position at the last visual update
@@ -267,7 +272,7 @@ func net_fields() -> Dictionary:
 		"_home_xf": Net.SPAWN, "_last_target_ref": Net.LOCAL, "_last_seen_pos": Net.OWNER,
 		"_tracked_tid": Net.PRIVATE, "_prev_target_pos": Net.PRIVATE, "_target_vel": Net.PRIVATE,
 		"_has_prev_pos": Net.PRIVATE, "_last_hit_dir": Net.LOCAL, "_wreck_cooled": Net.LOCAL, "wreck": Net.LOCAL,
-		"_ray_query": Net.LOCAL, "_stagger_anim": Net.LOCAL, "_vis_prev": Net.LOCAL, "_vis_vel": Net.LOCAL,
+		"_ray_query": Net.LOCAL, "_los_excl": Net.LOCAL, "_no_excl": Net.LOCAL, "_stagger_anim": Net.LOCAL, "_vis_prev": Net.LOCAL, "_vis_vel": Net.LOCAL,
 		"_vis_has_prev": Net.LOCAL, "_last_hit_age": Net.LOCAL, "anim_stagger_amp": Net.LOCAL,
 	})
 	return f
@@ -1894,22 +1899,36 @@ func _check_los(from: Vector3, to: Vector3, space: PhysicsDirectSpaceState3D, ta
 	los_rays += 1
 	_ray_query.from = from
 	_ray_query.to = to
-	var excl := false
-	if target is AssetTarget and (target as AssetTarget).mech != null and is_instance_valid((target as AssetTarget).mech):
-		_ray_query.exclude = [(target as AssetTarget).mech.get_rid()]
-		excl = true
+	var body := _los_body(target)
+	if body != null:
+		_los_excl[0] = body.get_rid()
+		_ray_query.exclude = _los_excl
 	var h := space.intersect_ray(_ray_query)
-	if excl:
-		_ray_query.exclude = []
+	if body != null:
+		_ray_query.exclude = _no_excl
 	if h.is_empty():
 		return true
 	var hd := from.distance_to(h["position"] as Vector3)
-	# the ray reached the target's own body (a mech's capsule: 2.2 m Strider -> 2.6, the Bulwark's 3.6 -> 4.0) or close
-	var reach := (target as PlayerTarget).body_radius + 0.4 if target is PlayerTarget else 2.6
+	# Stopped at (or just short of) the aim point: seen. A player mech's own body (capsule + Body_<i> boxes) is left out
+	# of the ray, so only a small margin counts; anything farther from the aim point is cover (a wall beside the mech).
+	var reach := LOS_MECH_REACH if target is PlayerTarget else LOS_REACH
 	if hd >= d - reach:
 		return true
 	_los_hit_d = hd
 	return false
+
+
+## The collider a sight ray to `target` ignores: its own body (a player mech's MechController: one CharacterBody3D
+## carrying the walking capsule and its Body_<i> boxes, for the local mech, a remote pilot's puppet and a crew bot alike;
+## an asset's mech), or null.
+func _los_body(target: CombatTarget) -> CollisionObject3D:
+	if target is PlayerTarget:
+		var m := (target as PlayerTarget).mech
+		return m if m != null and is_instance_valid(m) else null
+	if target is AssetTarget:
+		var a := (target as AssetTarget).mech
+		return a if a != null and is_instance_valid(a) else null
+	return null
 
 
 ## Clear line from `eye` to target `t` (aim centre `tp`): Vector3.ZERO when its torso is seen, the offset to its head or
@@ -1927,7 +1946,7 @@ func _sight_offset(eye: Vector3, t: CombatTarget, tp: Vector3, space: PhysicsDir
 		return no
 	var u := t.up
 	# a player mech's own head / legs offsets (its chassis: PlayerTarget.CHASSIS_SIGHT; the Strider's are these constants)
-	var offs: Array = (t as PlayerTarget).sight_offsets() if t is PlayerTarget else [u * LOS_HEAD_UP, -u * LOS_LEGS_DOWN]
+	var offs: Array = (t as PlayerTarget).sight_offsets(eye) if t is PlayerTarget else [u * LOS_HEAD_UP, -u * LOS_LEGS_DOWN]
 	for off: Vector3 in offs:
 		if _check_los(eye, tp + off, space, t):
 			return off

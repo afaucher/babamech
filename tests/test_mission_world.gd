@@ -199,9 +199,9 @@ func _lift_car(stack: CityStack, mw: MissionWorld, id: Variant, gate: Variant) -
 			check(b.has(key), "the lift car's bay has the gate bay's key %s" % key)
 	check(float(b["width"]) >= 12.0 - 1e-3, "car usable width >= 12 m (%.2f)" % float(b["width"]))
 	check(float(b["depth"]) >= 16.0 - 1e-3, "car usable depth >= 16 m (%.2f)" % float(b["depth"]))
-	check(float(b["height"]) >= 8.5, "car clear height >= 8.5 m (%.2f)" % float(b["height"]))
-	near(float(b["door_w"]), 10.0, 1e-4, "lift door_w")
-	near(float(b["door_h"]), MissionLiftDoor.H, 1e-4, "lift door_h (9 m)")
+	check(float(b["height"]) >= 13.5, "car clear height >= 13.5 m (%.2f; W1.6, was 8.5)" % float(b["height"]))
+	near(float(b["door_w"]), CityDims.LIFT_DOOR_W, 1e-4, "lift door_w (11.5 m, W1.6)")
+	near(float(b["door_h"]), MissionLiftDoor.H, 1e-4, "lift door_h (13 m, W1.6)")
 	eq(str(b["kind"]), "lift", "kind lift")
 	var fr := b["frame"] as Transform3D
 	check((b["facing"] as Vector3).dot(fr.basis.z.normalized()) > 0.999, "lift: facing is the frame's +Z (out of the car)")
@@ -579,9 +579,14 @@ func _bulkhead_doors(mw: MissionWorld) -> void:
 	eq(int(e["deck"]), int(sec.entry["deck"]), "the entry door is on the entry deck")
 	eq(int(x["deck"]), int(sec.extraction["deck"]), "the exit door is on the extraction deck")
 	var av := sec.lane_x("avenue")
+	var plan_h := {}       # role -> the plan's gate height (SectionPlan: the cargo door's)
+	for bd: Dictionary in sec.boundaries:
+		for gg: Dictionary in bd["gates"]:
+			if str(gg.get("role", "")) in ["entry", "exit"]:
+				plan_h[str(gg["role"])] = float(gg["h"])
 	for b: Dictionary in [e, x]:
-		near(float(b["door_w"]), CityWalls.ROAD_DOOR_W - 1.2, 1e-3, "%s: a standard road door, 12.8 m clear" % b["id"])
-		near(float(b["door_h"]), CityWalls.ROAD_DOOR_H, 1e-3, "%s: 9 m high" % b["id"])
+		near(float(b["door_w"]), CityWalls.ROAD_DOOR_W - 2.0 * CityWalls.CARGO_REVEAL, 1e-3, "%s: the cargo door, 13.0 m clear (W1.6)" % b["id"])
+		near(float(b["door_h"]), float(plan_h.get("entry" if b["id"] == MissionWorld.ENTRY_ID else "exit", -1.0)), 1e-3, "%s: the plan's height (%.1f m)" % [b["id"], float(b["door_h"])])
 		near(float((b["door"] as Vector2).x), (av.x + av.y) * 0.5, 1e-3, "%s: centred on the avenue lane" % b["id"])
 		check(float(b["width"]) >= 20.0 - 1e-3, "%s: the bay is 20 m usable (%.1f)" % [b["id"], float(b["width"])])
 		check(float(b["depth"]) >= 16.0 - 1e-3, "%s: and 16 m deep" % b["id"])
@@ -610,7 +615,9 @@ func _bulkhead_doors(mw: MissionWorld) -> void:
 	check(not bool(back["inside"]), "behind the back wall: outside")
 	# The entry bay's own size (R2.31: ENTRY_BAY_W x ENTRY_BAY_DEPTH, widened on its free side; the exit bay standard).
 	near(ed.bay_depth, MissionWorld.ENTRY_BAY_DEPTH, 0.001, "the entry bay is ENTRY_BAY_DEPTH deep")
-	near(ed.ix1 - ed.ix0, MissionWorld.ENTRY_BAY_W, 0.01, "the entry bay is ENTRY_BAY_W wide (%.2f..%.2f)" % [ed.ix0, ed.ix1])
+	# (W1.6: then its tunnel-side wall moves out to the tunnel's side plate, past the cargo door's jamb line)
+	check(ed.ix1 - ed.ix0 >= MissionWorld.ENTRY_BAY_W - 0.01, "the entry bay is at least ENTRY_BAY_W wide (%.2f..%.2f)" % [ed.ix0, ed.ix1])
+	check(ed.ix0 <= -ed.half and ed.ix1 >= ed.half, "the entry bay reaches past both jamb lines (%.2f..%.2f, clear half %.2f)" % [ed.ix0, ed.ix1, ed.half])
 	var xd := mw._doors[MissionWorld.EXIT_ID] as MissionGateDoor
 	near(xd.bay_depth, MissionGateDoor.BAY_DEPTH, 0.001, "the exit bay keeps the standard depth")
 	# (deep in the bay the ring's floor rises off the door's flat frame: probe 2 m over the floor at an arc point)
@@ -639,15 +646,15 @@ func _bulkhead_doors(mw: MissionWorld) -> void:
 				continue
 			var other := mw.bay_contains(MissionWorld.ENTRY_ID, st.from_deck_arc(k2, float(pa["x"]), float(pa["s"]), float(pa["h"])))
 			check(not bool(other["inside"]) and not bool(other["doorway"]), "%s's x / s on deck %d is not in the entry bay (%s)" % [probe[0], k2, str(other)])
-	# exit_bay_slots: inside the exit bay, rows BAY_ROWS (11.6 / 20.4 m), >= 7.2 m apart, facing in (away from the door).
+	# exit_bay_slots: inside the exit bay, rows MissionWorld.bay_rows(), widest shells SHELL_GAP apart, facing in (away from the door).
 	var xs := mw.exit_bay_slots(4)
 	eq(xs.size(), 4, "exit_bay_slots(4): four stand points")
 	for i in xs.size():
 		var bc := mw.bay_contains(MissionWorld.EXIT_ID, xs[i].origin + xs[i].basis.y * 2.0)
-		check(bool(bc["inside"]) and float(bc["depth"]) > MissionWorld.BAY_ROWS[0] - 1.0 and float(bc["depth"]) < MissionGateDoor.BAY_DEPTH - MissionGateDoor.MARGIN - MissionWorld.SLOT_R + 0.1, "exit slot %d inside the exit bay (%s)" % [i, str(bc)])
+		check(bool(bc["inside"]) and absf(float(bc["depth"]) - MissionWorld.bay_rows()[i / 2]) < 0.5, "exit slot %d inside the exit bay, in row %d (%s)" % [i, i / 2, str(bc)])
 		check((-xs[i].basis.z).dot(x["facing"] as Vector3) < -0.99, "exit slot %d faces in, away from the door" % i)
 		for j in i:
-			check(xs[i].origin.distance_to(xs[j].origin) >= 7.2 - 0.01, "exit slots %d / %d are 7.2 m apart" % [i, j])
+			check(xs[i].origin.distance_to(xs[j].origin) >= minf(MissionWorld.bay_columns(), MissionWorld.bay_rows()[1] - MissionWorld.bay_rows()[0]) - 0.01, "exit slots %d / %d are a shell apart" % [i, j])
 	eq(mw.bay_slots("nope", 2).size(), 0, "bay_slots of an unknown id: none")
 	# shut_source closes a door without sealing it; open_source opens it again.
 	mw.shut_source(MissionWorld.ENTRY_ID, t + 1.0)

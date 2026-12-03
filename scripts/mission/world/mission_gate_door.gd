@@ -22,7 +22,8 @@ extends Node3D
 ## Collision (the wall's own slab is cut at the gate by MissionWorld and rebuilt round it): `door_shape` fills the opening
 ## from the wall plane 2.8 m back while shut / warning / sealed (blocks(): never while the leaves move, so a moving door
 ## can never crush or wedge a unit); the bay is a sealed box of PLATE m plates (floor, sides, back, roof) overlapping the
-## cut wall; the bunker's jambs, lintel and sign pier are solid.
+## cut wall; the bunker's jambs, lintel and sign pier are solid. `body` keeps door_shape; MissionWorld then moves every
+## other shape into a body of its own (MissionProps.split_body: Jolt's casts skip a whole body they start inside).
 
 const LEAF_Z := -1.8         ## the leaves' face: behind a farm wall's backing (CityWalls.FARM_RECESS 1.6), hidden as they slide
 const LEAF_BACK := 1.1       ## m the far leaf of a one-sided door steps back to run behind the near one
@@ -88,6 +89,9 @@ var jamb_lo := JAMB          ## the jambs and buttress feet as built (trimmed by
 var jamb_hi := JAMB
 var butt_lo := BUTT
 var butt_hi := BUTT
+var fin_x: Array[float] = [] ## frame X of the side faces of a farm wall's fins (CityWalls.farm_fins): kept off (FIN_CLEAR)
+var pier_x0 := 0.0           ## m from mid-gate to the sign pier's inner side (on pier_side; off the fins' sides)
+const FIN_CLEAR := 0.03      ## m an upright face of the frame keeps off a farm fin's side face (no coplanar faces)
 const AIR_LEDGE := 1.5       ## m an air door's sill ledge projects into the street ...
 const AIR_LEDGE_T := 1.2     ## ... and how thick it is under the sill
 
@@ -105,6 +109,22 @@ func tram_config(height: float) -> void:
 	bayless = true
 	pier_side = 0
 
+## A road door of the plan's height (MissionWorld._c_gate, before door_fit): the same door scaled to it (jambs, buttress
+## feet, lintel, leaves' ribs and hazard band, beacons, lamps: `sc` = height / ROAD_H, 1 for a 9 m door: unchanged). The
+## entry / exit cargo door (W1.6, 13 m) is the 9 m door 1.44 times taller with the same parts; its depth into the street
+## stays FRAME_OUT (the walk-out geometry, MissionWorld._door_walls, and the street in front of it keep theirs).
+func road_config(height: float) -> void:
+	sc = scale_of({"h": height, "kind": "blast_door"})
+	jamb = JAMB * sc
+	butt = BUTT * sc
+	lintel_h = LINTEL_H * sc
+
+## The detail scale of gate g's door (`sc`): its height over ROAD_H for a road door or a tram door, 1 for anything else
+## (a collapsed gate's baked frame). MissionWorld.door_fit sizes a neighbour's frame with it.
+static func scale_of(g: Dictionary) -> float:
+	var kind := str(g.get("kind", ""))
+	return float(g["h"]) / ROAD_H if kind == "blast_door" or kind == "tram_door" else 1.0
+
 ## The jamb's / buttress foot's width on side k (-1: -X, 1: +X), as built.
 func side_jamb(k: float) -> float:
 	return jamb_hi if k > 0.0 else jamb_lo
@@ -117,7 +137,7 @@ func side_butt(k: float) -> float:
 func build(d: CityDistrict, w: Dictionary, g: Dictionary, look: RandomNumberGenerator, span: Variant = -1.0) -> void:
 	var layer := d.render_layer
 	half = MissionProps.gate_half(g)
-	w_out = half + 0.6
+	w_out = half + CityWalls.reveal(g)      # the gate's half in the wall (the entry / exit cargo door's jambs are 0.5 m: 13 m clear)
 	gh = float(g["h"])
 	if span is Vector2:
 		ix0 = (span as Vector2).x
@@ -146,6 +166,24 @@ func build(d: CityDistrict, w: Dictionary, g: Dictionary, look: RandomNumberGene
 	arc_mid = Vector2(mid, at) if side >= 2 else Vector2(at, mid)
 	arc_x = [Vector2(0, 1), Vector2(0, -1), Vector2(-1, 0), Vector2(1, 0)][side]
 	arc_in = [Vector2(-1, 0), Vector2(1, 0), Vector2(0, -1), Vector2(0, 1)][side]
+	fin_x.clear()
+	if str(w.get("kind", "")) == "farm":
+		var e := d.plan.extent
+		var across := side >= 2
+		var u_mid := arc_mid.x if across else arc_mid.y
+		var sx := arc_x.x if across else arc_x.y        # frame X along +u (1) or -u (-1)
+		for c: float in CityWalls.farm_fins(e.position.x if across else e.position.y, e.end.x if across else e.end.y, across):
+			for hs: float in [-0.5, 0.5]:
+				fin_x.append((c + hs * CityWalls.FARM_FIN_W - u_mid) * sx)
+	if pier_side != 0:
+		var kp := float(pier_side)
+		var x0 := half + side_jamb(kp) + side_butt(kp) + 0.3
+		var pw := PANEL.x + 0.8
+		for i in 8:      # out, never in: both its sides off every fin side
+			if not _on_fin(kp * x0) and not _on_fin(kp * (x0 + pw)):
+				break
+			x0 += 2.0 * FIN_CLEAR
+		pier_x0 = x0
 	var geo_d := CityGeo.new(d.ring)
 	var inv := transform.affine_inverse()
 	floor_rise = 0.0
@@ -284,9 +322,23 @@ func _air_floor(layer: int) -> void:
 static func _floor_quad(g: CityGeo, x0: float, x1: float, z_hi: float, z_lo: float, y: float, col: Color) -> void:
 	g.quad(Vector3(x0, y, z_hi), Vector3(x1, y, z_hi), Vector3(x1, y, z_lo), Vector3(x0, y, z_lo), col)
 
-## The -X / +X end of the lintel (it overhangs the jamb by 0.5 m, never past the frame's reach).
+## The -X / +X end of the lintel (it overhangs the jamb by 0.5 m, never past the frame's reach; pulled in off a farm
+## fin's side face).
 func _lintel_end(k: float) -> float:
-	return minf(half + side_jamb(k) + 0.5 * sc, reach_hi if k > 0.0 else reach_lo)
+	var x := minf(half + side_jamb(k) + 0.5 * sc, reach_hi if k > 0.0 else reach_lo)
+	for i in 8:
+		if not _on_fin(k * x):
+			break
+		x -= 2.0 * FIN_CLEAR
+	return x
+
+
+## Whether an upright face at frame X `x` would lie on a farm fin's side face (within FIN_CLEAR).
+func _on_fin(x: float) -> bool:
+	for f in fin_x:
+		if absf(f - x) < FIN_CLEAR:
+			return true
+	return false
 
 # The bunker frame on the street side: sloped jambs, a deep lintel with a recess for the lamps, a pier with the sign panel.
 func _build_bunker(layer: int) -> void:
@@ -316,7 +368,7 @@ func _build_bunker(layer: int) -> void:
 	# Beacon housings on the lintel over the jambs.
 	for k: float in [-1.0, 1.0]:
 		var x := k * (half + side_jamb(k) * 0.5)
-		bg.box(I, Vector3(x, top + 0.2 * sc, 1.0 * sc), Vector3(1.8, 0.4, 1.8) * sc, MissionProps.c("metal_dark"), CityGeo.ALL - CityGeo.NY)
+		bg.box(I, Vector3(x, top + 0.2 * sc, beacon_z()), Vector3(1.8, 0.4, 1.8) * sc, MissionProps.c("metal_dark"), CityGeo.ALL - CityGeo.NY)
 	if air:      # a sill ledge (a landing lip, its top level with the recess floor) instead of the sign pier
 		bg.box(I, Vector3(0, -AIR_LEDGE_T * 0.5, AIR_LEDGE * 0.5), Vector3((half + jamb + butt) * 2.0, AIR_LEDGE_T, AIR_LEDGE), face, CityGeo.ALL - CityGeo.NZ)
 		add_child(MissionProps.mesh(bg, "Bunker", layer))
@@ -325,12 +377,16 @@ func _build_bunker(layer: int) -> void:
 		# The sign pier beside a buttress (+X unless a neighbour stands there): a plain flat face (PANEL at PANEL_Y), kept
 		# clean for a stencil.
 		var k := float(pier_side)
-		var px0 := half + side_jamb(k) + side_butt(k) + 0.3
+		var px0 := pier_x0
 		var pw := PANEL.x + 0.8
 		var ph := PANEL_Y + PANEL.y * 0.5 + 1.0
 		bg.box(I, Vector3(k * (px0 + pw * 0.5), ph * 0.5, PIER_OUT * 0.5), Vector3(pw, ph, PIER_OUT), face, CityGeo.ALL - CityGeo.NZ - CityGeo.NY)
 		panel_xf = Transform3D(Basis.IDENTITY, Vector3(k * (px0 + pw * 0.5), PANEL_Y, PIER_OUT))
 	add_child(MissionProps.mesh(bg, "Bunker", layer))
+
+## The beacons' depth out of the wall plane: 1 m x sc, but never past the lintel's middle (the cargo door keeps FRAME_OUT).
+func beacon_z() -> float:
+	return minf(1.0 * sc, frame_out * 0.5) if sc > 1.0 else 1.0 * sc
 
 ## The extent of the sign pier along X from mid-gate on its side (0 without one): what a neighbour must keep clear of.
 func pier_reach() -> float:
@@ -394,7 +450,7 @@ func _build_lamps(layer: int) -> void:
 		var x := k * (half + side_jamb(k) * 0.5)
 		var lit := Node3D.new()
 		lit.name = "BeaconLit"
-		lit.position = Vector3(x, top + 0.4 * sc, 1.0 * sc)
+		lit.position = Vector3(x, top + 0.4 * sc, beacon_z())
 		var core := CityGeo.new()
 		core.prism(Transform3D.IDENTITY, Vector3.ZERO, 0.6 * sc, 1.3 * sc, 6, MissionProps.c("m_beacon"))
 		lit.add_child(MissionProps.mesh(core, "Core", layer, MissionProps.glow("m_beacon", 3.0)))
@@ -453,18 +509,25 @@ func _build_collision(d: CityDistrict, geo_d: CityGeo, inv: Transform3D) -> void
 		var zc := (z0 + z1) * 0.5
 		var cx := icenter
 		var wide := ihalf + PLATE
-		MissionProps.box_shape(body, I, Vector3(ix0 - PLATE * 0.5, (y0 + y1) * 0.5, zc), Vector3(PLATE, y1 - y0, z0 - z1))
-		MissionProps.box_shape(body, I, Vector3(ix1 + PLATE * 0.5, (y0 + y1) * 0.5, zc), Vector3(PLATE, y1 - y0, z0 - z1))
+		# A side wall standing inside the throat's line (the room narrower than the throat on that side: the entry bay's
+		# tunnel side) starts at the wall's back face, where its drawn step is: inside the throat nothing collides that is
+		# not drawn (W1.6: it reached 1 m into the throat, an invisible lip).
+		for k: float in [-1.0, 1.0]:
+			var edge := ix1 if k > 0.0 else ix0
+			var zs := -CityWalls.WALL_THICK if k * edge < w_out - 0.01 else z0
+			MissionProps.box_shape(body, I, Vector3(edge + k * PLATE * 0.5, (y0 + y1) * 0.5, (zs + z1) * 0.5), Vector3(PLATE, y1 - y0, zs - z1))
 		MissionProps.box_shape(body, I, Vector3(cx, (y0 + y1) * 0.5, -bay_depth - PLATE * 0.5), Vector3(wide * 2.0, y1 - y0, PLATE))
 		MissionProps.box_shape(body, I, Vector3(cx, room_h + PLATE * 0.5, zc), Vector3(wide * 2.0, PLATE, z0 - z1))
-		# Where the room is narrower than the throat: a block closing the step behind the wall (no slot past the plate).
+		# Where the room is narrower than the throat: a block closing the step behind the wall (no slot past the plate), its
+		# face on the drawn step (the wall's back face, _build_bay's _face_pz at -WALL_THICK) and reaching past the throat's
+		# edge into the cut wall's slab beside the gate.
 		for k: float in [-1.0, 1.0]:
 			var edge := ix1 if k > 0.0 else ix0
 			if k * edge < w_out - 0.01:
 				var xa := edge
 				var xb := k * (w_out + 0.6)
-				MissionProps.box_shape(body, I, Vector3((xa + xb) * 0.5, (y0 + y1) * 0.5, z0 - PLATE * 0.5 - 0.5),
-						Vector3(absf(xb - xa), y1 - y0, PLATE + 1.0))
+				MissionProps.box_shape(body, I, Vector3((xa + xb) * 0.5, (y0 + y1) * 0.5, -CityWalls.WALL_THICK - PLATE * 0.5),
+						Vector3(absf(xb - xa), y1 - y0, PLATE))
 		if air:
 			# An air door: one flat floor plate from the wall plane to past the back wall, and the sill ledge.
 			MissionProps.box_shape(body, I, Vector3(cx, -PLATE * 0.5, z1 * 0.5), Vector3(wide * 2.0, PLATE, -z1))
@@ -494,7 +557,7 @@ func _build_collision(d: CityDistrict, geo_d: CityGeo, inv: Transform3D) -> void
 	if air or pier_side == 0:
 		return
 	var kp := float(pier_side)
-	var px0 := half + side_jamb(kp) + side_butt(kp) + 0.3
+	var px0 := pier_x0
 	var pw := PANEL.x + 0.8
 	var ph := PANEL_Y + PANEL.y * 0.5 + 1.0
 	MissionProps.box_shape(body, I, Vector3(kp * (px0 + pw * 0.5), ph * 0.5, PIER_OUT * 0.5), Vector3(pw, ph, PIER_OUT))

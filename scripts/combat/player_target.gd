@@ -344,6 +344,18 @@ var sight_legs_side := 1.5
 var _respawn_left := -1.0
 var _beamed := false              ## a drone beam reached it since the last tick (one beam per step counts)
 var _rebuild: Dictionary = {}     ## destroyed weapon hardpoint -> HP banked toward its rebuild (heal; owner only)
+## TIGHT HITBOXES (MechFit.hit_parts; user 2026-11-29 "Lets do jolt+tight"): DIRECT hits (CombatWorld._target_hit hands them to
+## fit_hit) test one tight shape per part of the bound model, posed from the model's own nodes, so they follow the walk
+## cycle, the Wasp's legs / fans / bank, the head and the guns' aim. The hit spheres stay for everything else (the aim
+## centre, splash, enemy sight, bots). Posed locally on every machine from what it shows; the victim's machine decides
+## hits on its own mech (CombatWorld.decides), so the deciding pose is always the owner's own: nothing new is streamed.
+var fit_on := false
+var _fit_parts: Array = []        ## [{comp, frame: Node3D, group, key, shape (frame space)}]
+var _fit_world: Array = []        ## the parts posed now: [{comp, group, key, shape (world)}]
+var _fit_stamp := -1              ## the frame _fit_world was posed in
+var _fit_bound_c := Vector3.ZERO  ## mech-local sphere holding every part in any pose (CombatWorld's broad phase)
+var _fit_bound_r := -1.0
+const FIT_STRIDE_PAD := 3.0       ## m added to the rest-pose bound: a foot's swing, a gun's turn, a fan's tilt
 
 
 func _init() -> void:
@@ -364,7 +376,9 @@ func net_fields() -> Dictionary:
 		"respawn_hold": Net.PRIVATE, "redeploy_left": Net.PRIVATE, "down_time": Net.PRIVATE, "invuln_left": Net.PRIVATE,
 		"auto_redeploy": Net.SPAWN, "revive_wait": Net.LOCAL, "revived_by": Net.PRIVATE,
 		"auto_respawn_delay": Net.SPAWN, "on_respawn": Net.LOCAL, "_respawn_left": Net.PRIVATE, "_beamed": Net.PRIVATE, "_rebuild": Net.PRIVATE,
-		"chassis": Net.SPAWN, "sight_head_up": Net.SPAWN, "sight_legs_down": Net.SPAWN, "sight_legs_side": Net.SPAWN})
+		"chassis": Net.SPAWN, "sight_head_up": Net.SPAWN, "sight_legs_down": Net.SPAWN, "sight_legs_side": Net.SPAWN,
+		"fit_on": Net.SPAWN, "_fit_parts": Net.LOCAL, "_fit_world": Net.LOCAL, "_fit_stamp": Net.LOCAL,
+		"_fit_bound_c": Net.LOCAL, "_fit_bound_r": Net.LOCAL})
 	return f
 
 
@@ -380,6 +394,7 @@ func bind(w: CombatWorld, m: MechController, mm: MechModel = null, id: String = 
 	owner_peer = maxi(peer, 1)
 	var loadout: Dictionary = mm.loadout if mm != null else {}
 	_setup_components(loadout, mm.chassis_id if mm != null else "strider", mm.head_id if mm != null else "")
+	_fit_setup()
 	if mech != null and mech.is_inside_tree():
 		global_transform = mech.global_transform
 		up = mech.up()
@@ -438,7 +453,6 @@ func _setup_components(loadout: Dictionary, chassis_id: String = "strider", head
 	var caps := component_hp(chassis_id).duplicate()
 	var mv := MechCatalog.movement(chassis_id, true)   # drafts: the id comes from a built model (the Wasp's own capsule)
 	probe_height = float(mv["capsule_height"]) * 0.5   # the capsule's centre (Strider 4, Wasp 2.5)
-	body_radius = float(mv["capsule_radius"])          # Strider 2.2, Bulwark 3.6, Wasp 2.2
 	var sg := sight(chassis_id)
 	sight_head_up = float(sg["head_up"])
 	sight_legs_down = float(sg["legs_down"])
@@ -446,6 +460,9 @@ func _setup_components(loadout: Dictionary, chassis_id: String = "strider", head
 	hit_shapes.clear()
 	for s: Dictionary in body_spheres_for(chassis_id, head_id):
 		add_hit_sphere(str(s["component"]), s["center"] as Vector3, float(s["radius"]))
+	# The walking capsule's radius (Strider 2.2, Bulwark 3.6, Wasp 2.2): Knockback's wall probe. Enemy sight no longer
+	# reads it: EnemyBase._check_los excludes the target mech's own body (capsule and body boxes) from the sight ray.
+	body_radius = float(mv["capsule_radius"])
 	var spheres := hardpoint_spheres(chassis_id)
 	for hp_id: String in spheres:
 		if str(loadout.get(hp_id, "")) != "":
@@ -459,12 +476,106 @@ func _setup_components(loadout: Dictionary, chassis_id: String = "strider", head
 	sync_fans()
 
 
-## The world-space offsets from the aim centre an enemy tries when low cover hides the torso: [head, legs]. The Strider:
-## [up * 3.1, -up * 3.4 + right * 1.5] (its pilot's head, its right thigh; EnemyBase's LOS_* constants were the old
-## ~8 m Strider's and now only serve targets that are no PlayerTarget).
-func sight_offsets() -> Array:
+## The world-space offsets from the aim centre an enemy tries when low cover hides the torso, in order: [head, the leg
+## (the Wasp: the fan) on the side facing `eye`, the other one]. The Strider: up * 3.1 (its pilot's head), -up * 3.4 +-
+## right * 1.5 (a thigh). Without `eye` the right leg comes first (EnemyBase calls it with no eye today: an enemy on
+## the left then finds the right leg's ray blocked by the body and takes the left). The head point stays on the head
+## sphere (it is also where the shots go: a point over the body boxes would aim over the mech); the sight ray ignores
+## the mech's own collider (EnemyBase._check_los excludes its body).
+func sight_offsets(eye: Variant = null) -> Array:
 	var right := global_basis.x.normalized() if is_inside_tree() else transform.basis.x.normalized()
-	return [up * sight_head_up, -up * sight_legs_down + right * sight_legs_side]
+	var side := 1.0
+	if eye is Vector3:
+		var at := global_position if is_inside_tree() else position
+		side = -1.0 if ((eye as Vector3) - at).dot(right) < 0.0 else 1.0
+	var leg := -up * sight_legs_down
+	return [up * sight_head_up, leg + right * sight_legs_side * side, leg - right * sight_legs_side * side]
+
+
+## Tight fit: take the bound model's hit parts (MechFit.hit_parts) and the mech-local bound that holds them in any pose.
+func _fit_setup() -> void:
+	fit_on = model != null and is_instance_valid(model) and mech != null   # a bound model (labs without one: the spheres)
+	_fit_parts = MechFit.hit_parts(model) if fit_on else []
+	_fit_world = []
+	_fit_stamp = -1
+	_fit_bound_r = -1.0
+	if not fit_on or _fit_parts.is_empty():
+		fit_on = false
+		return
+	var bb := AABB()
+	var first := true
+	for p: Dictionary in _fit_parts:
+		var b := MechFit.shape_aabb(MechFit.shape_xf(p["shape"], MechFit.rel(p["frame"], mech)))
+		bb = b if first else bb.merge(b)
+		first = false
+	_fit_bound_c = bb.get_center()
+	_fit_bound_r = bb.size.length() * 0.5 + FIT_STRIDE_PAD
+	shapes_rev += 1   # the broad-phase bound grows (refresh_world_cache)
+	CombatTarget.shapes_epoch += 1
+
+
+## Tight fit: the hit parts posed now, in world space ([{comp, group, key, shape}]): re-posed once per frame (`force`: now,
+## for a pose set by hand), re-taken from the model when it was rebuilt (a reconfigure frees its nodes).
+func fit_world_shapes(force: bool = false) -> Array:
+	if not fit_on:
+		return []
+	var stamp := Engine.get_physics_frames() * 100003 + Engine.get_process_frames()
+	if stamp == _fit_stamp and not force:
+		return _fit_world
+	if not is_instance_valid(_fit_parts[0]["frame"]) or not model.is_ancestor_of(_fit_parts[0]["frame"]):
+		_fit_setup()
+		if not fit_on:
+			return []
+	_fit_stamp = stamp
+	var _t0 := Time.get_ticks_usec() if PerfProbe.on else 0
+	_fit_world = []
+	var inside := mech.is_inside_tree()
+	for p: Dictionary in _fit_parts:
+		var fr := p["frame"] as Node3D
+		var xf := fr.global_transform if inside else global_transform * MechFit.rel(fr, mech)
+		_fit_world.append({"comp": p["comp"], "group": p["group"], "key": p["key"], "shape": MechFit.shape_xf(p["shape"], xf)})
+	if PerfProbe.on:
+		PerfProbe.add("tf.hitbox_pose", Time.get_ticks_usec() - _t0)
+	return _fit_world
+
+
+## Tight fit: CombatWorld._target_hit's test for this target (direct hits): the first posed part segment a -> b (inflated
+## by r) enters before `best_f`, as a first_hit result ({} = none). A part of an empty hardpoint (its mount) is the torso.
+func fit_hit(a: Vector3, b: Vector3, r: float, best_f: float) -> Dictionary:
+	var best := {}
+	for p: Dictionary in fit_world_shapes():
+		var f := MechFit.shape_ray(p["shape"], a, b, r)
+		if f >= 0.0 and f < best_f:
+			best_f = f
+			var at := a.lerp(b, f)
+			var comp := str(p["comp"])
+			best = {"target": self, "component": comp if hp.has(comp) else "torso", "point": at,
+				"normal": MechFit.shape_normal(p["shape"], at), "frac": f, "color": LowPolyPalette.GREY}
+	return best
+
+
+## The sphere cache (CombatTarget), its broad-phase bound grown to hold the tight parts in any pose (a function of `xf`
+## alone, like the spheres': CombatWorld's packed bounds stay valid).
+func refresh_world_cache(xf: Transform3D) -> void:
+	super.refresh_world_cache(xf)
+	if not fit_on or _fit_bound_r < 0.0:
+		return
+	var c := xf * _fit_bound_c
+	var r := _fit_bound_r * xf.basis.get_scale().x
+	if wc_bound_r < 0.0:
+		wc_bound_c = c
+		wc_bound_r = r
+		return
+	var d := c.distance_to(wc_bound_c)
+	if d + r <= wc_bound_r:
+		return
+	if d + wc_bound_r <= r:
+		wc_bound_c = c
+		wc_bound_r = r
+		return
+	var nr := (d + r + wc_bound_r) * 0.5
+	wc_bound_c = wc_bound_c + (c - wc_bound_c) * ((nr - wc_bound_r) / maxf(d, 1e-6))
+	wc_bound_r = nr * 1.0001 + 0.01
 
 
 func is_hittable() -> bool:
@@ -514,7 +625,8 @@ func apply_damage(amount: float, component: String, src: String) -> void:
 ## A hover chassis (the Wasp): its bound controller's fans follow this target (docs/design/wasp-hover.md section 2):
 ## `fans_alive` = the fan components (leg_l / leg_r) above 0 HP, `downed` = disabled. A dead fan is a destroyed core
 ## component, so the mech is downed and can_fly() is false: in the air it drops onto its legs where it is (downed mechs
-## take no damage, the drop is free); revived or redeployed, the fans are back and it can lift off. The mech's own verb
+## take no damage, the drop is free); revived or redeployed, the fans are back and it can lift off. The model shows each
+## dead fan (MechModel.set_fans_broken: bent guard, jammed rotor), puppets too (MechPuppet calls this). The mech's own verb
 ## on its own body (this target IS that mech's damage model); no effect on a walker.
 func sync_fans() -> void:
 	if mech == null or not is_instance_valid(mech) or not mech.hover_mode:
@@ -525,6 +637,8 @@ func sync_fans() -> void:
 			n += 1
 	mech.fans_alive = n
 	mech.downed = disabled
+	if model != null and is_instance_valid(model):
+		model.set_fans_broken(float(hp.get("leg_l", 1.0)) <= 0.0, float(hp.get("leg_r", 1.0)) <= 0.0)   # the look: bent guard, jammed rotor
 
 
 ## Damage from a touchdown at `speed` m/s down: {"leg": HP to each leg, "torso": HP} (zeros at or below the threshold).

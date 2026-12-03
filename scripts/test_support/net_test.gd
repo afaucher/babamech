@@ -62,7 +62,7 @@ func setup() -> void:
 	# Crew tests check the mission scene two frames after adding it: load it in _ready (tests of the stepped load, which
 	# is what the game does, set it back: net_load_stall_case.gd).
 	MissionScene.stepped_load = false
-	Session.telemetry_dir = "user://net_tests"
+	# Telemetry / notes go to Boot.test_telemetry_dir (user://test_net/<test>_<link>_<role><index>), never user://net.
 	Session.set_profile("host" if is_host() else "c%d" % index, head_for(index), NetSession.DEFAULT_CHASSIS, accent_for(index),
 		loadout_for(index))
 	Session.event_received.connect(_on_event)

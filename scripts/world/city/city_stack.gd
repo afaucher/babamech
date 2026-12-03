@@ -53,15 +53,27 @@ var _follow: Node3D
 var _follow_in := 0.0
 var _rings: Array[RingFrame] = []   ## deck_ring(k), made in build()
 
-const CREW_GAP := 5.5            ## m at least between two mechs at the spawn (side by side they are 2 * carriage() apart)
+const CREW_GAP := 0.5            ## m at least between two crew shells (CrewBody.widest_box) at the avenue spawn
 const SLIDE_STEP := 2.0          ## m the whole spawn formation moves further in when a slot is blocked
 const SLIDE_MAX := 30.0          ## m at most past ENTRY_INSET
-const SPAWN_R := 2.2             ## m the mech's capsule radius
-const SPAWN_CLEAR := 0.5         ## m kept between a capsule and a prop
+const SPAWN_R := 2.2             ## m: the disc round a spawn kept off props (+ SPAWN_CLEAR), cuts and kept-clear ground
+const SPAWN_CLEAR := 0.5         ## m kept between that disc and a prop
 const SPAWN_ROWS := 2            ## rows of the largest crew (4 mechs)
 
 var _entry_slide := 0.0          ## m past ENTRY_INSET the formation starts (entry_slide(), from plan data in build())
-const CREW_ROW := 8.0            ## m between two rows of the spawn, the second further into the map
+
+
+## m between two rows of the avenue spawn, the second further into the map: the widest shell's nose plus its back
+## (CrewBody: the Strider's nose, the Bulwark's back) + CREW_GAP, so two in line never touch.
+static func crew_row() -> float:
+	return CrewBody.widest_front() + CrewBody.widest_back() + CREW_GAP
+
+
+## m from the avenue lane's centre line to each column of a 2..4 crew's avenue spawn: the painted lane centres
+## (carriage()) when two widest shells (CrewBody.widest_half_width, side by side) keep CREW_GAP there, else just as far
+## apart as that (the shells then reach past the avenue's paving onto the next lanes' paving).
+func crew_side() -> float:
+	return maxf(carriage(), CrewBody.widest_half_width() + CREW_GAP * 0.5)
 const FALL_OUT := 25.0           ## m below the lowest floor: out of the map
 ## m from the entry road (6 m inside the entry wall) to the first spawn row, along the avenue into the map: the chase
 ## camera's boom (ChaseCamera.distance 16 m) + the mech's capsule radius (2.2 m) + 6 m margin, rounded up, so the camera
@@ -304,9 +316,8 @@ func ring() -> RingFrame:
 
 
 ## m from the avenue lane's centre line to the middle of each carriageway: the main road's painted lane centres
-## (CityDims.avenue_lanes, the lanes the pods drive): 4 m on the 14 m road (1 | 4 | 4 | 4 | 1), so two mechs side by side
-## stand 8 m apart (two Bulwarks, r 3.6, keep 0.8 m between capsules), a Strider's 2.2 m capsule 0.3 m clear of the 3 m
-## median and 0.8 m inside the road's paving (a Bulwark's reaches 0.6 m past it onto the next lane's paving).
+## (CityDims.avenue_lanes, the lanes the pods drive): 4 m on the 14 m road (1 | 4 | 4 | 4 | 1). A lone mech stands on the
+## left one (entry_transform); a crew's columns stand crew_side() out (two widest shells abreast need more than 8 m).
 ## Only the stand-alone fallback: in a mission the crew stands in the entry bay (entry_bay_slots).
 func carriage() -> float:
 	var ln := CityDims.avenue_lanes(section.lane_x("avenue"))
@@ -341,11 +352,13 @@ func entry_slide() -> float:
 	while slide < SLIDE_MAX:
 		var ok := true
 		for row in SPAWN_ROWS:
-			var s := s0 + into * (ENTRY_INSET + slide + CREW_ROW * float(row))
+			var s := s0 + into * (ENTRY_INSET + slide + crew_row() * float(row))
 			if (next_line - s) * into < SectionPlan.ARTERIAL_W * 0.5 + SPAWN_R + 1.0:
 				ok = false
 			for side: float in [-1.0, 1.0]:
-				if ok and not _slot_clear(d, Vector2(mid + side * carriage(), s), cuts, k):
+				if ok and not _slot_clear(d, Vector2(mid + side * crew_side(), s), cuts, k):
+					ok = false
+				if ok and row == 0 and side < 0.0 and not _slot_clear(d, Vector2(mid - carriage(), s), cuts, k):   # a lone mech
 					ok = false
 		if ok:
 			return slide
@@ -454,7 +467,7 @@ func fell_out(world_pos: Vector3, below: float = FALL_OUT) -> bool:
 ## it at setup until Missions orders it).
 ## Otherwise (no mission world yet: the lab, tests, the stand-alone stack, and today the game, whose crew is placed before
 ## the mission world sets up) on the avenue as before: the first at entry_transform() when alone; else two columns, one on
-## each carriageway of the avenue lane (on its painted lane centres, carriage() either side of its median), and rows CREW_ROW apart going into the map
+## each side of the avenue lane's median (crew_side() out: two widest shells abreast keep CREW_GAP), and rows crew_row() apart going into the map
 ## from the first spawn row (ENTRY_INSET + entry_slide() in from the entry road), a lone mech in the last row on the
 ## left-hand carriageway like the first. All face into the map, 0.3 m above the road.
 func spawn_transforms(n: int) -> Array[Transform3D]:
@@ -468,8 +481,8 @@ func spawn_transforms(n: int) -> Array[Transform3D]:
 	for i in n:
 		var row := i / 2
 		var in_row := mini(n - row * 2, 2)
-		var right := -carriage() if in_row == 1 or i % 2 == 0 else carriage()
-		out.append(_avenue_transform(ENTRY_INSET + _entry_slide + CREW_ROW * float(row), right))
+		var right := -crew_side() if in_row == 1 or i % 2 == 0 else crew_side()
+		out.append(_avenue_transform(ENTRY_INSET + _entry_slide + crew_row() * float(row), right))
 	return out
 
 

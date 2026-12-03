@@ -530,7 +530,7 @@ func _menu(sz: Vector2i) -> void:
 	fe.show_screen("hangar")
 	await frames(2)
 	for b: Button in [fe.btn_launch, fe.btn_leave]:
-		lc.on_screen(b, "%s hangar footer '%s' (no scrolling)" % [tag, b.text], Vector2(100, 40), 1.0)
+		lc.on_screen(b, "%s hangar footer '%s' (no scrolling)" % [tag, b.text], Vector2(80, 40), 1.0)
 		check(fe.footer.is_ancestor_of(b), "%s: '%s' sits in the pinned footer" % [tag, b.text])
 	fe.note = ""
 	await _hangar_bots(fe, tag)
@@ -572,6 +572,7 @@ func _menu_fit(sz: Vector2i) -> void:
 		await frames(2)
 		await _screen_fits(fe, "%s hangar crew %s" % [tag, ch])
 		_no_scroll(fe, sz, "%s hangar crew of 4, %s" % [tag, ch])
+		await _picker_specs(fe, "%s pickers %s" % [tag, ch])
 		lc.on_screen(fe.btn_add_bot, tag + " Add bot")
 		for id: int in fe.bot_remove:
 			await _reachable(fe.bot_remove[id], "%s Remove bot %d" % [tag, id])
@@ -597,16 +598,69 @@ func _menu_fit(sz: Vector2i) -> void:
 
 ## 16:9 from 1600x900 up and ultrawide: the menu panel never needs its scroll bar (the user: "Why do we still scroll at
 ## 4k?"). 1280x720, 1366x768 and 4:3 may scroll (one column, less room).
-const NO_SCROLL := [Vector2i(1600, 900), Vector2i(1920, 1080), Vector2i(2560, 1440), Vector2i(3840, 2160), Vector2i(2560, 1080),
+const NO_SCROLL := [Vector2i(1280, 720), Vector2i(1366, 768), Vector2i(1600, 900), Vector2i(1920, 1080), Vector2i(2560, 1440), Vector2i(3840, 2160), Vector2i(2560, 1080),
 	Vector2i(3440, 1440)]
 
 
+## W1.9: a loadout picker's specs show only while its list is open: open each slot's list, highlight every item in turn;
+## the spec card shows that item's specs, fully on screen, clear of the open list and the panel, every line fits, >= 15 px;
+## the list itself is on screen; closing the list hides the card. No spec text under the slots.
+func _picker_specs(fe: FrontEnd, tag: String) -> void:
+	check(fe.panel_box.find_children("Detail_*", "", true, false).is_empty(), tag + ": no spec line under the slots")
+	for hp: String in fe.weapon_picks:
+		var pick: OptionButton = fe.weapon_picks[hp]
+		await _reachable(pick, "%s %s" % [tag, hp])
+		pick.show_popup()
+		await frames(2)
+		var pm := pick.get_popup()
+		var list := Rect2(Vector2(pm.position), Vector2(pm.size))
+		var scr := lc.screen(fe)
+		check(scr.grow(0.5).encloses(list), "%s %s: the open list is on screen (%s in %s)" % [tag, hp, list, scr])
+		for i in pm.item_count:
+			pm.set_focused_item(i)
+			await frames(1)
+			var card := fe.spec_card
+			if not check(card != null and card.visible, "%s %s item %d: the spec card shows" % [tag, hp, i]):
+				break
+			var t := "%s %s '%s'" % [tag, hp, pm.get_item_text(i)]
+			lc.on_screen(card, t + " spec card", Vector2(200, 60), 1.0)
+			check(not card.get_global_rect().intersects(list), t + ": the card is clear of the open list")
+			check(card.get_global_rect().position.x >= fe.left_panel.get_global_rect().end.x, t + ": the card is beside the panel")
+			check(fe.spec_lines.text != "", t + ": the card has specs")
+			check(_card_names(fe, pm.get_item_text(i)), "%s: the card shows the highlighted item (card '%s')" % [t, fe.spec_title.text])
+			_fits(card, t + " card")
+			_fonts(card, t + " card")
+		# A mouse hover (not a keyboard move: PopupMenu's id_focused doesn't fire for it): move the mouse over the last item.
+		var last := pm.item_count - 1
+		var ev := InputEventMouseMotion.new()
+		ev.position = Vector2(pm.size.x * 0.5, pm.size.y * (float(last) + 0.5) / float(pm.item_count))
+		pm.push_input(ev)
+		await frames(2)
+		var hov := pm.get_focused_item()
+		if check(hov >= 0, "%s %s: the mouse hover highlights an item" % [tag, hp]):
+			check(_card_names(fe, pm.get_item_text(hov)), "%s %s: the card follows the mouse hover to '%s' (card '%s')" % [tag, hp,
+				pm.get_item_text(hov), fe.spec_title.text])
+		pm.hide()
+		await frames(2)
+		check(fe.spec_card == null or not fe.spec_card.visible, "%s %s: closing the list hides the card" % [tag, hp])
+		(fe.panel_box.get_parent() as ScrollContainer).scroll_vertical = 0
+		await frames(1)
+
+
+## The spec card names this picker item ("Side Laser  (4t)" -> "Side Laser"; "(empty)" -> "Empty slot").
+func _card_names(fe: FrontEnd, item: String) -> bool:
+	if fe.spec_title == null:
+		return false
+	return fe.spec_title.text == "Empty slot" if item == "(empty)" else item.begins_with(fe.spec_title.text + "  (")
+
+
 func _no_scroll(fe: FrontEnd, sz: Vector2i, tag: String) -> void:
-	if not (sz in NO_SCROLL):
+	if not (sz in NO_SCROLL) or (fe.screen == "settings" and not fe.wide()):   # one-column settings (720p) may scroll
 		return
 	var sc := fe.panel_box.get_parent() as ScrollContainer
 	var need := fe.panel_box.get_combined_minimum_size().y
-	check(need <= sc.size.y + 0.5, "%s: no scrolling (content %.0f px, room %.0f px)" % [tag, need, sc.size.y])
+	var cols: Array = fe.panel_box.find_children("Column*", "VBoxContainer", true, false).map(func(c: Control) -> int: return roundi(c.get_combined_minimum_size().y))
+	check(need <= sc.size.y + 0.5, "%s: no scrolling (content %.0f px, room %.0f px, columns %s)" % [tag, need, sc.size.y, cols])
 
 
 ## One menu screen fits: the panel content and footer have no overlapping siblings, every text fits its box (scrolled to

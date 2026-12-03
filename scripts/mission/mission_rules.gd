@@ -51,7 +51,7 @@ extends RefCounted
 ## door (MissionFlow orders it, replicated); then "won" (reason "objectives") on the first evaluate where every STANDING
 ## crew entry (not downed: a downed or redeploying pilot is recovered with the crew and never blocks) has `exit` true and
 ## at least one standing entry exists. crew entries' optional "exit": bool = inside the exit bay (MissionFlow decides it
-## from MissionWorld.bay_contains: past the door plane by the mech's capsule radius). Option "walk_out" false (no exit
+## from MissionWorld.bay_contains: the mech's whole collider box past the door plane, MissionFlow._in_exit). Option "walk_out" false (no exit
 ## door on the deck: MissionFlow sets it, logged), or a plan without a hold (test plans): "won" once every primary is done.
 ## Extra facts (all optional): "waves_left": [per deck] (PacingDirector.waves_left_all()), "zone_enemies": {id: n},
 ##   "drones": [scout drones (EnemyBase.enemy_type "drone", not the drop drone) alive on deck k, counted like "enemies"],

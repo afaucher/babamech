@@ -22,7 +22,7 @@ extends RefCounted
 
 const PREFIX := "wasp_"
 const BODY_PARTS := ["wasp_hull", "wasp_nose", "wasp_fin", "wasp_strut", "wasp_fan_ring", "wasp_rotor", "wasp_stub_mount",
-	"wasp_chin_mount"]
+	"wasp_chin_mount", "wasp_fan_ring_bent"]
 const LEG_PARTS := ["wasp_hip_socket", "wasp_hip_cap", "wasp_thigh", "wasp_knee_cap", "wasp_shin", "wasp_ankle_cap",
 	"wasp_foot", "wasp_toe", "wasp_spur"]
 
@@ -80,6 +80,17 @@ const SPOKE_Y := 0.23
 const RING_SEGS := 7
 const FAN_TILT_MAX := Vector2(0.35, 0.26)   ## 20 deg pitch, 15 deg roll
 const RING_SIDES := 14
+## A destroyed fan (wasp_fan_ring_bent; chassis-rules.md, Wasp fan damage: "blades stopped, guard bent"): the same guard with one stretch of it
+## bent: centred BENT_AT rad round from the back (+Z) toward the outside (+X), fading out over BENT_SPAN rad either side,
+## its rim pushed down up to BENT_DROP (the outer edge most) and out BENT_OUT (away from the blades), crumpled by
+## BENT_KINK; the spokes' ends follow a little. The rotor is jammed (MechModel: FAN_JAM tilt, no spin).
+const BENT_AT := 0.8
+const BENT_SPAN := 1.1
+const BENT_DROP := 0.32
+const BENT_OUT := 0.05
+const BENT_KINK := 0.05
+## The jammed rotor of a destroyed fan: its angle (rad, about the fan's +Y) and its knock off the axis (rad, about X).
+const FAN_JAM := Vector2(0.35, 0.08)
 ## The strut from the hull's upper flank (its pad at STRUT_Z, STRUT_ANGLE degrees round from up) to the cup under the
 ## ball.
 const STRUT_Z := 0.18
@@ -197,6 +208,9 @@ static func build(part: String) -> ArrayMesh:
 		"wasp_fin": _fin(k)
 		"wasp_strut": _strut(k)
 		"wasp_fan_ring": _fan_ring(k)
+		"wasp_fan_ring_bent":
+			_fan_ring(k)
+			k.warp(_bend_guard)
 		"wasp_rotor": _rotor(k)
 		"wasp_stub_mount": _stub_mount(k)
 		"wasp_chin_mount": _chin_mount(k)
@@ -517,6 +531,25 @@ static func _fan_ring(k: MeshKit) -> void:
 		k.pop()
 	k.tube(Vector3(0, 0.19, 0), Vector3(0, 0.28, 0), 0.075, 8, DARK)
 	k.tube(Vector3(0, 0.27, 0), Vector3(0, 0.3, 0), 0.05, 8, STEEL)
+
+
+## The destroyed fan's guard bend (wasp_fan_ring_bent; see BENT_AT): a point of the fan ring moved down and out where the
+## guard is bent, the outer edge more than the inner wall (a twist, not a slide), crumpled along the ring; continuous, so
+## the closed parts stay closed. Nothing inside RING_IN - 0.05 moves (the hub, the motor, the spokes' roots).
+static func _bend_guard(p: Vector3) -> Vector3:
+	var r := Vector2(p.x, p.z).length()
+	var wr := smoothstep(RING_IN - 0.05, RING_IN + 0.02, r)
+	if wr <= 0.0:
+		return p
+	var a := wrapf(atan2(p.x, p.z) - BENT_AT, -PI, PI)
+	if absf(a) >= BENT_SPAN:
+		return p
+	var w := wr * 0.5 * (1.0 + cos(PI * a / BENT_SPAN))
+	var edge := clampf((r - RING_IN) / (RING_OUT - RING_IN), 0.0, 1.2)
+	var dir := Vector2(p.x, p.z) / r
+	var out := BENT_OUT * w
+	var dy := -BENT_DROP * w * (0.55 + 0.45 * edge) + BENT_KINK * w * sin(a * 7.0)
+	return Vector3(p.x + dir.x * out, p.y + dy, p.z + dir.y * out)
 
 
 ## The rotor (frame: its hub's centre, spinning about +Y): a dark hub with a steel cap under it and four broad pitched

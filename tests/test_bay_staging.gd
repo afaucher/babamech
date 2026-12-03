@@ -671,7 +671,8 @@ func _lift_run(td: MissionScene, src: Dictionary, tag: String, seed_n: int, foll
 		check(bool(c0["inside"]), "%s: %s stands inside the car (%.1f m in)" % [tag, u.enemy_type, float(c0["depth"])])
 	var ap: Variant = mf.alert_point({"source": sid, "deck": k})
 	var door_w: Vector3 = (wb["frame"] as Transform3D).origin
-	check(ap is Vector3 and (ap as Vector3).distance_to(door_w) < 6.0, "%s: the INBOUND marker sits at the lift door (%s m)" % [tag,
+	# (the marker is the door's world_point: mid-height of the doorway, 2 m out; W1.6's 13 m doorway puts it 6.8 m off the floor's mid-door)
+	check(ap is Vector3 and (ap as Vector3).distance_to(door_w) < MissionLiftDoor.H * 0.5 + 2.5, "%s: the INBOUND marker sits at the lift door (%s m)" % [tag,
 		str((ap as Vector3).distance_to(door_w)) if ap is Vector3 else "none"])
 	var passable_at := float(mw.source_state(sid).get("passable_at", open_at + MissionWorld.passable_after("lift")))
 	var early := 0

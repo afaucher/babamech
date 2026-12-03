@@ -544,7 +544,7 @@ static func _pillar(geo: CityGeo, xf: Transform3D, core_xf: Transform3D, b: Dict
 			var u := 0.9 + float(k) * pitch
 			var v0 := y0 - (0.5 if y0 <= 0.0 else 0.0)
 			if door and u + 0.45 > m - hw - 0.8 and u - 0.45 < m + hw + 0.8:
-				v0 = LIFT_DOOR_H + 0.8          # over the doorway's hazard frame: the doorway stays open
+				v0 = LIFT_DOOR_H + LIFT_FRAME   # over the doorway's hazard frame: the doorway stays open
 			_slab(geo, f, u - 0.45, u + 0.45, v0, under, 0.5, stone)
 		var y := maxf(y0, 6.5) + FH * 2.0
 		while y < flare - 2.0:
@@ -555,13 +555,14 @@ static func _pillar(geo: CityGeo, xf: Transform3D, core_xf: Transform3D, b: Dict
 			# jamb, and the guide channel running up the shaft.
 			_lift_doorway(geo, f, ceiling + 1.0)
 			var fh := LIFT_DOOR_H
-			_slab(geo, f, m - 5.8, m - 5.0, -0.5, fh + 0.8, 0.7, CityPalette.c("tactile"))
-			_slab(geo, f, m + 5.0, m + 5.8, -0.5, fh + 0.8, 0.7, CityPalette.c("tactile"))
-			_slab(geo, f, m - 5.8, m + 5.8, fh, fh + 0.8, 0.7, CityPalette.c("tactile"))
-			_slab(geo, f, m - 1.8, m + 1.8, fh + 0.8, under, 0.62, CityPalette.c("sage_dark"))
+			var fr := LIFT_FRAME
+			_slab(geo, f, m - hw - fr, m - hw, -0.5, fh + fr, 0.7, CityPalette.c("tactile"))
+			_slab(geo, f, m + hw, m + hw + fr, -0.5, fh + fr, 0.7, CityPalette.c("tactile"))
+			_slab(geo, f, m - hw - fr, m + hw + fr, fh, fh + fr, 0.7, CityPalette.c("tactile"))
+			_slab(geo, f, m - 1.8, m + 1.8, fh + fr, under, 0.62, CityPalette.c("sage_dark"))
 			# The call panel on the right jamb's face (a plain box and its button: no display, nothing counts).
-			geo.box(f.xf, Vector3(m + 5.4, 1.6, 0.74), Vector3(0.44, 0.8, 0.08), CityPalette.c("metal_dark"), CityGeo.NO_BACK)
-			geo.box(f.xf, Vector3(m + 5.4, 1.75, 0.79), Vector3(0.18, 0.18, 0.02), CityPalette.c("marking_yellow"), CityGeo.NO_BACK)
+			geo.box(f.xf, Vector3(m + hw + fr * 0.5, 1.6, 0.74), Vector3(0.44, 0.8, 0.08), CityPalette.c("metal_dark"), CityGeo.NO_BACK)
+			geo.box(f.xf, Vector3(m + hw + fr * 0.5, 1.75, 0.79), Vector3(0.18, 0.18, 0.02), CityPalette.c("marking_yellow"), CityGeo.NO_BACK)
 	capital(geo, core_xf, (core["size"] as Vector2) * 0.5, ceiling, stone)
 	if not (b["tiers"] as Array).is_empty():
 		_roof(geo, xf, b, b["tiers"][0], rng, ["planter", "ac"])
@@ -573,7 +574,10 @@ static func _pillar(geo: CityGeo, xf: Transform3D, core_xf: Transform3D, b: Dict
 ## two leaves, a seam, a hazard band each (the same look as MissionLiftDoor's leaves standing shut). In a mission
 ## MissionLiftDoor hides exactly those triangles (hide_fill: every one inside fill_box()) and builds the car behind;
 ## without one the core is solid (CityDistrict collides the whole core box).
-const LIFT_DOOR_H := 9.0     ## m: the doorway's clear height (an 8 m mech capsule walks in with a step's room: R2.22)
+## m: the doorway's clear height (W1.6: 13, was 9: every chassis walks in without ducking, the Strider's 11.8 m visible top,
+## a Wasp at its hover hold; R2.22 had 9 for the 8 m capsule).
+const LIFT_DOOR_H := 13.0
+const LIFT_FRAME := 0.8      ## m: the hazard frame round the doorway (jambs and head), 0.7 m proud of the face
 const LIFT_WALL := 1.0       ## m: the core's front wall at the doorway (the reveal's depth; the leaves run in it)
 const LIFT_FILL := 0.3       ## m behind the face: the baked shut doors' face
 
@@ -634,6 +638,20 @@ static func capital(geo: CityGeo, xf: Transform3D, half: Vector2, ceiling: float
 	geo.box(xf, Vector3(0, flare - collar * 0.5, 0), Vector3(half.x * 2.0 + proud * 2.0, collar, half.y * 2.0 + proud * 2.0), CityPalette.c("concrete_dark"))
 	geo.frustum(xf, Vector3.ZERO, flare, half + Vector2(0.5, 0.5), ceiling - 1.4, half + Vector2(pad - 1.0, pad - 1.0), col)
 	geo.box(xf, Vector3(0, ceiling - 0.6, 0), Vector3((half.x + pad) * 2.0, 1.8, (half.y + pad) * 2.0), CityPalette.c("rib"), CityGeo.ALL - CityGeo.PY)
+
+
+## The capital's solids under the ceiling, in capital()'s frame and from its numbers (W1.5 "Ceiling cover",
+## docs/design/collision-survey.md): the drop panel as [center, size] of its box, and the flare as the 8 corners of its
+## frustum (a convex hull). The collar 7.5 m under the ceiling is left to the core's box (it stands 0.8 m proud; a mech on
+## a roof beside the core would meet its underside edge in the pin band).
+static func capital_solids(half: Vector2, ceiling: float) -> Array:
+	var flare := ceiling - 7.5
+	var pad := CityDims.DROP_PANEL
+	var pts := PackedVector3Array()
+	for k: Vector2 in [Vector2(-1, 1), Vector2(1, 1), Vector2(1, -1), Vector2(-1, -1)]:
+		pts.append(Vector3(k.x * (half.x + 0.5), flare, k.y * (half.y + 0.5)))
+		pts.append(Vector3(k.x * (half.x + pad - 1.0), ceiling - 1.4, k.y * (half.y + pad - 1.0)))
+	return [[Vector3(0, ceiling - 0.6, 0), Vector3((half.x + pad) * 2.0, 1.8, (half.y + pad) * 2.0)], pts]
 
 
 # --- 7. Downtown towers (docs/design/city-downtown.md) ----------------------------------------------------
@@ -853,3 +871,23 @@ static func column(geo: CityGeo, xf: Transform3D, c: Dictionary, ceiling: float)
 	geo.prism(xf, Vector3(0, -1.0, 0), r, split + 1.0, 8, CityPalette.c("cream"), r * 0.8)
 	geo.prism(xf, Vector3(0, split, 0), r * 0.8, 10.0 - 1.2, 8, CityPalette.c("cream"), 6.0)
 	geo.prism(xf, Vector3(0, ceiling - 1.2, 0), 7.0, 1.6, 8, CityPalette.c("rib"), 7.0, null, CityPalette.c("rib"))
+
+
+## A park column as convex point sets in column()'s frame, from its numbers (W1.5): the trunk (an octagon tapering from
+## `half` at the floor to 0.8 x half at the split), the branches flaring from the split to the head, and the octagonal
+## head. Was a box `half` x 2 wide to the ceiling: its corners stood 0.8 m clear of the drawn trunk (a dropship's hull
+## held on one, test_enemy_dropship seed 7) and it left the branches and head without collision.
+static func column_solids(c: Dictionary, ceiling: float) -> Array:
+	var r := float(c["half"])
+	var split := ceiling - 10.0
+	return [_octagon(-1.0, r, split, r * 0.8), _octagon(split, r * 0.8, ceiling - 1.2, 6.0), _octagon(ceiling - 1.2, 7.0, ceiling + 0.4, 7.0)]
+
+
+static func _octagon(y0: float, r0: float, y1: float, r1: float) -> PackedVector3Array:
+	var out := PackedVector3Array()
+	for i in 8:
+		var a := TAU * (float(i) + 0.5) / 8.0
+		var d := Vector3(cos(a), 0, -sin(a))
+		out.append(d * r0 + Vector3(0, y0, 0))
+		out.append(d * r1 + Vector3(0, y1, 0))
+	return out

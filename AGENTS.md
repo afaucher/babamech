@@ -82,7 +82,8 @@ mission (`mission/world/` builds on the city); `bots/` is a pilot that works on 
   music, combat / mech audio.
 - `scripts/ui/`: `menu/` (`FrontEnd`, `MenuBackdrop`, `MechStage`, `LoadingScreen`), `hangar/`, `hud/` (`MechHud`,
   `MissionHud`, `CrewPanel`, `WorldAimMarkers`).
-- `scripts/world/`: `RingFrame`, `PlanHash`, `RoadForms` (road-form pieces shared by city and section). `city/`: the seeded urban district (`docs/design/city-styles.md`): `CitySite`,
+- `scripts/world/`: `RingFrame`, `PlanHash`, `RoadForms` (road-form pieces shared by city and section), `CrewBody` (the
+  widest crew mech's half-width / reach / box, read from MechCatalog's shell: every slot, spawn and fit spacing). `city/`: the seeded urban district (`docs/design/city-styles.md`): `CitySite`,
   `CityPlan` (layout as data, checksummed), `CityGraphs`, `CityDims` / `CityFacade` / `CityPropLayout` (plan-side
   dimensions, facade relief and the props layout: plans read these, never a mesher), `CityBuildings` / `CityStreets` /
   `CityWalls` (flat-colour meshes via `CityGeo`, colours from `CityPalette`), `CityLightRig`, `CityDistrict` (nodes +

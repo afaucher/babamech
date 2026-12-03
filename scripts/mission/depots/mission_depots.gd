@@ -28,7 +28,10 @@ extends Node
 ##     -> alive false, the remaining cores lost; mission.state carries it, every machine shows the wreck.
 ## Log: CombatLog.note_depot when the drive's log has it, else one "[Flow] ... depot: kind=... depot=... key=value" line.
 
-const CLAIM_RANGE := 6.0          ## m from the depot's footprint a pilot stands in to take a core
+## m from the depot's footprint a pilot stands in to take a core. Holds the stand spot (SiteFit.stand_gap(): the widest
+## nose CrewBody.widest_front + 0.5 = 5.22 m) and every mech resting against the depot (its centre 3.5-5.5 m off the
+## footprint with the Jolt + tight shell: tests/test_supply_depot.gd G ring asserts it).
+const CLAIM_RANGE := 6.0
 const CLAIM_TIME := 2.0           ## s standing in range, without a break
 const RANGE_SLACK := 4.0          ## m the host allows on top (the puppet lags its owner)
 const CLAIM_COOLDOWN := 5.0       ## s between two grants to one pilot

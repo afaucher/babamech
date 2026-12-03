@@ -398,7 +398,10 @@ cameras `mission_gate` / `mission_bay`).
 - **Gates** (unchanged plan data): lane / street gates 14 m in the wall, 12.8 m clear between the jambs, 9 m to the lintel's
   underside; avenue gates 50 m (48.8 m clear), 14 m high (until 2026-11-27: on the 40 m spine the avenue gate is an ordinary
   14 m road door, 12.8 x 9 m clear). Every narrow gate is under 14 m clear and under 10 m high. The
-  opening is clear up to the lintel underside (lamps sit recessed above it).
+  opening is clear up to the lintel underside (lamps sit recessed above it). Since W1.6 (2026-11-28) every road door
+  (the entry / exit **cargo door** and the wave gates) is 13 m high and keeps 0.5 m jambs: 13.0 m clear in a 14 m gate,
+  11.0 m in a 12 m one (the plan's 13 m `h`), the same door scaled 1.44 in height (`MissionGateDoor.road_config`);
+  details in `city-spine.md` "As built: bulkhead doors".
 - **Look** (flat colours, every choice in `GateDoor`'s `_build_*`): a pale concrete bunker frame projecting 2 m into the
   street (lintel 2.4 m) with sloped buttresses (2.4 m jambs, 2.2 m wider at the foot) and a deep chamfered lintel with a
   recess holding round amber lamps (2 per narrow gate, 4 per avenue gate); beacon housings on the lintel over the jambs;
@@ -452,13 +455,20 @@ the freight lift's car and walk out when its doors open, like a gate's staging b
   ceiling 40 m. Inside it today: one solid collision box per deck district (`CityDistrict._col_buildings`, kind `core`), no
   shaft, stairs or other deck's lift (each deck is its own district; the lift's other stops have their own cars).
 - **The car** (every lift, guaranteed): interior 16 m wide (`CAR_HALF` 8) from the 1 m front wall (`LIFT_WALL`) to the back
-  wall at 18.5 m (`CAR_BACK`), roof 10 m over the floor (`CAR_H`; light bars 0.25 m under it: clear 9.67-9.7 m). Usable
-  (source_bay): **14 m wide x 16 m deep x 9.6 m high** (`half_width` 7, `depth_from` 1.5, `depth_to` 17.5). It leaves 4.6 m
-  of core each side and 9.5 m behind. `MissionLiftDoor.car_fit` builds a smaller car where a core is smaller (never under
-  11 x 12 m: below it the lift keeps its solid core, `source_bay` `{ok = false}`); none is in seeds 1..200.
-- **Doorway** 10 x 9 m (`CityDims.LIFT_DOOR_W`, `CityBuildings.LIFT_DOOR_H`; 9 m since R2.22 so an 8 m mech capsule walks in
-  with a step's room), in the hazard frame (now 9.8 m to its top); the windows start at 10 m, pilasters over the doorway
-  start above the frame. The district draws the core's front face round the doorway, a 1 m reveal and the shut doors
+  wall at 18.5 m (`CAR_BACK`), roof 14 m over the floor (`CAR_H`, W1.6, was 10; light bars 0.25 m under it: clear
+  13.67-13.7 m). Usable (source_bay): **14 m wide x 16 m deep x 13.6 m high** (`half_width` 7, `depth_from` 1.5,
+  `depth_to` 17.5; was 9.6 high). It leaves 4.6 m of core each side and 9.5 m behind; the core (bare, ceiling + 1 m tall)
+  and its capital (from ceiling - 7.5 m, 32.5 m on the 40 m decks) stand well over the 14 m car. `MissionLiftDoor.car_fit`
+  builds a smaller car where a core is smaller (never under `MIN_CAR` 13.5 x 12 m since W1.6, was 11 x 12: the 11.5 m
+  doorway keeps 1 m of front wall each side; below it the lift keeps its solid core, `source_bay` `{ok = false}`); none
+  is in seeds 1..200, and every core (25.1 m and up along its face) holds the full 16 m car, so no `CityPlan` change.
+- **Doorway** 11.5 x 13 m (W1.6, 2026-11-28; was 10 x 9 m since R2.22: too low for every chassis' visible top and 0.35 m
+  narrow for a walking Bulwark's pods. `CityDims.LIFT_DOOR_W` is the one lift width: `MissionLiftDoor.W`, the aprons
+  (`CityDims.lift_aprons`, `CityStreets`), `EnemySquad`'s car staging read it; `CityBuildings.LIFT_DOOR_H`), in the hazard
+  frame (`LIFT_FRAME` 0.8 m, 13.8 m to its top, its jambs and the call panel placed from the width); the windows start at
+  14 m, pilasters over the doorway start above the frame, the deck number's panel 14.4 m up (`CitySigns.LIFT_BOTTOM`).
+  Measured as built (collision and drawn faces, `tests/test_crew_door_clearance.gd`): 11.50 x 12.97 m clear (the deck's
+  facets take 3 cm off the flat frame's 13). The district draws the core's front face round the doorway, a 1 m reveal and the shut doors
   baked across it 0.3 m behind the face (`lift_leaves` / `lift_leaf`: two leaves, seam, hazard band); a call panel on the
   right jamb's face. No mission: the core is solid, the baked doors shut.
 - **In a mission** (`MissionWorld._c_lift`): the district's core box is disabled (`_cut`, restored by teardown) and
@@ -599,8 +609,10 @@ machine):
 
 **Fit rule** (2026-11-24; `MissionProps.snap_site_fit`, used by MissionWorld for flag and defend sites only: `snap_site`
 itself is unchanged for its other callers, depots and the downed-crew respawn). The widest player mech must be able to do
-the objective. `CityPlan.MECH_R_MAX` = 3.6 m is the widest chassis capsule (the Bulwark; `test_site_fit` asserts it covers
-every chassis in `MechCatalog`). The fit disc is that + 0.5 m = 4.1 m, so the way in must be at least 8.2 m wide.
+the objective. Since 2026-11-30 (Jolt + the tight shell) the widest mech is `CrewBody.widest_half_width()` (MechCatalog's
+shell half-width, the Bulwark's 5.02 m; `test_site_fit` asserts it covers every chassis); before, `CityPlan.MECH_R_MAX` =
+3.6 m, the old capsule (kept only for DownedCrew.SEAT_APART until Missions moves it). The fit disc is that + 0.5 m =
+5.52 m, so the way in must be at least 11.04 m wide (it was 4.1 / 8.2 m).
 - Reachable: a disc of 4.1 m gets from the deck's walk graph (every edge of `CityPlan.walk_graph()`) to a point within
   0.9 x the objective's radius of the site (flag 14 m, relay 30 m). It moves on a 1 m grid (`MissionProps.FitMask`,
   4-neighbour steps, all from plan data). A cell is free when the disc misses everything a mech cannot walk through below
@@ -612,8 +624,9 @@ every chassis in `MechCatalog`). The fit disc is that + 0.5 m = 4.1 m, so the wa
   reachable, the nearest clear road point (not on a block) within 2 x the snap distance. If that fails too, `snap_site`'s
   pick with `fit = false`.
 - Reachable from the arrival (R2.29, 2026-11-28): "reachable" above also needs `SiteFit.arrival_reach(plan)` (the REACH
-  flood of a `MECH_R_MAX` disc from `SiteFit.arrival`) to reach within 0.9 x radius of the point; depots need it within
-  `CLAIM_RANGE - STAND_GAP` (1.4 m) of the stand spot. No last resort any more: nothing passing gives `ok = false`,
+  flood of a `CrewBody.widest_half_width()` disc from `SiteFit.arrival`) to reach within 0.9 x radius of the point; depots
+  need it within `CLAIM_RANGE - stand_gap()` (0.78 m) of the stand spot (`stand_gap()`: the widest nose + 0.5 m off the
+  socket wall, 5.22 m; it was the fit disc + 0.5, 4.6 m). No last resort any more: nothing passing gives `ok = false`,
   `fit = false` (snap's pick kept, MissionWorld warns). The flood runs in the "fit d<k>" chunk.
 - Cost: the mask is built once per deck that has a flag or relay, in its own setup chunk ("fit d<k>", about 5-8 ms) and
   cached on the plan. A site whose old pick stands adds well under 1 ms. A site that moves costs 12-20 ms in its chunk.
@@ -644,9 +657,10 @@ portal, its charging frame, its energy curtain (`MissionPortal`) and `portal_eve
   the sign pier stands on the free side, and where a leaf's pocket would cross the tram opening both leaves slide to the
   other side (the far leaf steps back and runs behind; shut, it looks the same).
 - **Crew spawn**: with the mission world set up, `CityStack.spawn_transforms(n)` = `entry_bay_slots(n)` =
-  `MissionWorld.bay_slots(ENTRY_ID, n, true)` = `slot_layout`: a lone mech on the door's centre line 11.6 m back; 2-4 at
-  `ENTRY_SLOTS` (R2.31 shallow rework, 2026-11-28: along the bay's back and free-side walls, the floor to the door open,
-  every way out past idle mechs in the other slots >= 7.8 m wide; `tests/test_bay_walkout.gd`, `tests/test_bay_bots.gd`).
+  `MissionWorld.bay_slots(ENTRY_ID, n, true)` = `slot_layout`: a lone mech on the door's centre line 11.1 m back; 2-4 at
+  `ENTRY_SLOTS` (R2.31 shallow rework, 2026-11-28, re-laid 2026-11-30 for the tight shell: along the bay's back and
+  free-side walls, the floor to the door open, shells 0.5 m apart, every way out past idle shells in the other slots >=
+  10.64 m wide but crew 4's seat 2; `tests/test_bay_walkout.gd`, `tests/test_bay_bots.gd`).
   Numbers: `city-spine.md` "As built: bulkhead doors". The exit bay's points stay a grid facing in (`grid_layout`).
   Without the mission world (lab, stand-alone stack) the avenue slots as before.
 - **Entry bay size** (R2.31): `ENTRY_BAY_W` 32 m x `ENTRY_BAY_DEPTH` 30 m inside (`plan_entry_span`: the standard span
@@ -749,6 +763,38 @@ for the ramp lane's width only (`x0..x1`; the rest of that cross street is uncha
 spine_line + 1` for ramp_b, on deck `from`, at that line. In section terms: for each cross line `j` strictly between
 `top_line` and `foot_line`, near edge distance `d = |line_s(from, j) - line_s(from, top_line)| - line_width("x", j)/2`,
 clearance `pitch * d / |line_s(from, foot_line) - line_s(from, top_line)| - slab`; drop when under 9.5 m.
+
+**13 m since 2026-11-29** (user ruling: "We already decided that these should leave clearance."; the same height as
+every door a crew mech can enter, `SectionPlan.ROAD_DOOR_H` / `CARGO_DOOR_H`). `SectionPlan.BRIDGE_CLEARANCE` = 13.0 is
+now the one source (public; `CityPlan.BRIDGE_CLEAR` reads it). What it measures, unchanged: from the ramp's walkable
+surface up to the road's slab bottom (`slab` m under the upper floor), at the highest ramp point under the bridge's whole
+strip, i.e. the strip edge nearer the head (the ramp is level across its width, so centre line = side edges). The
+tallest chassis is the Strider, 11.74 m to its comb walking (`tests/test_mech_envelope.gd`; Bulwark 10.18 m, Wasp
+8.01 m over its feet, 11.0-11.5 m at its 3-3.5 m hover): 1.26 m to spare under the lowest allowed bridge. Effect on the
+plans: none. Over section seeds 1-40 at 2, 3 and 5 decks plus the pinned seeds (132 plans, 173 ramps, 346 cross lines
+strictly inside a run) every line is either far under 9.5 m (the first past the head, 173 lines, cut as before) or
+23.3 m or more (173 bridges, kept); over 13 settings variants x 40 seeds (cell 60 / 140, grade 0.08 / 0.35, radius 150 /
+600, arc 300 / 900, width 160 / 450, 5 decks) the lowest bridge has 13.62 m. No line falls between 9.5 and 13, so no
+bridge was lost and no checksum moved.
+
+**City side (Environment, 2026-11-29).** `CityPlan.CREW_CLEAR` is an alias of `SectionPlan.BRIDGE_CLEARANCE` (no second
+13.0; a stand-alone city plan reads the same number) and `CityPlan.BRIDGE_CLEAR` reads it, so `bridge_allowed` /
+`_bridged` cut at 13 m too: no city bridge changed (same reason). The same constant now also drives the ceiling parts
+left out over a ramp (`CityStreets.ramp_low`: 597 strip facet pieces and 416 rib pieces over 118 ramp parts at 13 m,
+were 457 / 298 at 9.5; still no girder, duct, hatch or rim beam low over a ramp), the hung deck signs over a ramp's cut
+and past its foot (`CitySigns.HANG_BOTTOM` = CREW_CLEAR + 0.5: 13.5 m, was 10) and the pedestrian streets' string lights
+(`CityStreets.STRING_H`). Downtown arcades do not: `CityPlan.ARCADE_CLEAR` keeps 9.5 m (held back, every arcade would go;
+see collision-survey.md "Overhead clearance"). `tests/test_overhead_clearance.gd` samples every ramp part along its whole
+run and across its full width against both slabs, every hanging ceiling part and the hung signs. Shots:
+`city-spine/bridge_before.png` / `_after.png` (down the ramp from its head, the bridge at 23 m: unchanged),
+`ramp_foot_before.png` / `_after.png` (the hung sign 3.5 m higher over the foot).
+
+**What a mech on a ramp actually passes under** (`tests/overhead_probe.gd` with `OH_RAMPS=1`, 78 decks): nothing over
+the ribbon; beside it, on every bottom part, the deck above's slab edge, the opening's rim beam and the ribs stand right
+over the parapet line (the floor hole is exactly the ribbon's width) for the last ~78 m of run into the opening, 1.3 m
+over the ribbon at the top; bodies wider than their capsule lean up to 0.7-2.1 m past the parapet. Held back for the
+plan (Missions): widen the hole along the bottom part. Details, positions and options: collision-survey.md "Overhead
+clearance".
 
 **The cut's z-fighting.** Found by the geometry audit (`city-geometry-audit.md`): the parapet end blocks at the ramp's
 head straddled the floor hole's curb (centred on the parapet, 0.8 m wide), so their end faces lay in the curb's end face

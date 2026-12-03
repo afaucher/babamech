@@ -33,7 +33,10 @@ function Resolve-BabamechGodot {
 
 # Import (or reimport) the project so class_name caches and .import files exist; stamp when it ran.
 function Invoke-BabamechImport([string]$Godot) {
-    & $Godot --path $PSScriptRoot --headless --import 2>&1 | Out-Null
+    # Its own --log-file (W1.4): an import must not rotate the player's user://logs/godot.log.
+    $logDir = Join-Path $PSScriptRoot "test_logs\godot"
+    New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+    & $Godot --path $PSScriptRoot --headless --log-file (Join-Path $logDir "import.log") --import 2>&1 | Out-Null
     $stamp = Join-Path $PSScriptRoot ".godot\babamech_imported.stamp"
     if (Test-Path (Split-Path $stamp)) { Set-Content -Path $stamp -Value (Get-Date -Format o) }
 }

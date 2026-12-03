@@ -824,6 +824,8 @@ func _target_hit(t: CombatTarget, a: Vector3, b: Vector3, r: float, shooter: Str
 		return {}
 	if (sh_team != "" and t.team == sh_team) if query else spares(sh_team, t, shooter):
 		return {}
+	if t is PlayerTarget and (t as PlayerTarget).fit_on:   # its tight hitboxes: one posed shape per part (MechFit)
+		return (t as PlayerTarget).fit_hit(a, b, r, best_f)
 	var best := {}
 	var cs := t.wc_centers
 	var rs := t.wc_radii

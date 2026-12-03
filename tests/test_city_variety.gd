@@ -26,8 +26,11 @@ const OLD_PROPS_1 := "7e78d4e1e3db1a61"
 ## 92a3d4bb372dd86f, 1/2 786ca59d1bee770a, 4/1 2925158a146c945d, 4/2 3c79a9e486258d7e.
 ## Re-captured 2026-11-27 (40 m spine plan, Missions' SectionPlan: lanes 10 | 14 | 6 | 10, road / tram door gates, ramp slope runs 6 m past the boxes; and CityPlan ramps on the run, Environment). Was 1/0 b56cf7ca1dc507da,
 ## 1/1 5623a329a48debcb, 1/2 023feee926d72a33, 4/0 3cc51e61b1918548, 4/1 935eb4ebb35a9945, 4/2 6d43a4e862b20439.
-const OLD_SECTION := {"1/0": "8abe77db841d1230", "1/1": "a21b670ba7926f74", "1/2": "fe149f0089fdd557",
-		"4/0": "e3be11e5ede261f9", "4/1": "e0f0319c3ba4d8a0", "4/2": "f27b04f479f44d8a"}
+## Re-captured 2026-11-29 (W1.6 doors: SectionPlan's road gates 13 m high, Missions' CARGO_DOOR_H / ROAD_DOOR_H, in the
+## plan hash). Was 1/0 8abe77db841d1230, 1/1 a21b670ba7926f74, 1/2 fe149f0089fdd557, 4/0 e3be11e5ede261f9, 4/1 e0f0319c3ba4d8a0,
+## 4/2 f27b04f479f44d8a.
+const OLD_SECTION := {"1/0": "25a6c8ae3ff3e4f5", "1/1": "e367099227e447b9", "1/2": "d76e220fc7555b70",
+		"4/0": "57acd76cb984bd4c", "4/1": "6275a7997c877309", "4/2": "0b8a6f3b8bac32d7"}
 ## Recaptured 2026-11-23 (map sealed: a portal's recess gets a back plate, CityDistrict._col_walls): section 4 deck 0 has
 ## a portal, so one shape more; with the plates left out it is exactly the old capture (PRE_PLATE_4_0, asserted in part A).
 ## Was "4/0": [1431, 214513608]; LIVE_COLLISION_4_0 was [1439, 2766744305].
@@ -44,19 +47,28 @@ const OLD_SECTION := {"1/0": "8abe77db841d1230", "1/1": "a21b670ba7926f74", "1/2
 ## Re-pinned 2026-11-28 (visible ramp guards R2.30a, on HEAD b811cdc + that change alone): end pylons 6.8 m (were 6.5 m
 ## invisible posts), the mouth guard's end at exactly MOUTH_DROP (was stepped 0.25 m); same shape counts. Was "4/0" [1697,
 ## 2561619783], LIVE_COLLISION_4_0 [1709, 1423731005].
-const OLD_COLLISION := {"alone/1": [545, 475125853], "4/0": [1697, 504582041]}
+## Re-pinned 2026-11-28 (ceiling cover W1.5, docs/design/collision-survey.md): the deck floor slab as thick as drawn (8 m),
+## the hanging ceiling parts as closed boxes in a trimesh per 48 m of arc (those within the ceiling slab's reach), the
+## capitals' / park columns' heads; meshes and plans unchanged (_col hashes trimesh faces too). Was "alone/1" [545,
+## 475125853], "4/0" [1697, 504582041], LIVE_COLLISION_4_0 [1729, 137987438].
+## Re-pinned 2026-11-29 (W1.5 follow-on): the park columns' trunk as its drawn octagon (was a box whose corners stood 0.8 m
+## clear of it), the ribs / strips left out over low ramps. Was "alone/1" [559, 3244983582], "4/0" [1741, 3086526926],
+## LIVE_COLLISION_4_0 [1773, 1920625326].
+const OLD_COLLISION := {"alone/1": [559, 2362663044], "4/0": [1741, 1495488713]}
 ## The same decks with the section's DEFAULT road forms (live), alleys off: captured 2026-11-23 (forms live).
 ## Re-captured 2026-11-27 (40 m spine plan, as OLD_SECTION). Was 1/0 05a41d02d7e663dc, 1/1 f94db9991bff3b73, 1/2
 ## 66e58606d4bbe979, 4/0 93d0af293cbfd45c, 4/1 531d6817a20610db, 4/2 7122f53dca9b5d32.
 ## Re-captured 2026-11-28 (building gaps R2.30c, CityPlan._close_gaps: no gap between buildings in [3, 5) m; the OLD_*
 ## pins above build with gap_close 0 and hold). Was 1/0 86966845b2f60509, 1/1 bcd23b9295a5c6bf, 1/2 78a93ae3fb780f93,
 ## 4/0 c17589c160591e12, 4/1 53529bbf2aa9c91c, 4/2 d91776b81451fe23.
-const LIVE_SECTION := {"1/0": "18ba74ffa6d86aa3", "1/1": "2f3870d7b430195d", "1/2": "bd281a8b9979bfed",
-		"4/0": "11d4d67b765de10f", "4/1": "ab9f76852784c9fb", "4/2": "43f073827f441803"}
+## Re-captured 2026-11-29 (W1.6 cargo door, as OLD_SECTION). Was 1/0 18ba74ffa6d86aa3, 1/1 2f3870d7b430195d, 1/2
+## bd281a8b9979bfed, 4/0 11d4d67b765de10f, 4/1 ab9f76852784c9fb, 4/2 43f073827f441803.
+const LIVE_SECTION := {"1/0": "a18f4d9d5bb5723c", "1/1": "f17253c322f8cd0b", "1/2": "95b210905466a6e1",
+		"4/0": "5829ec3b1c8b25f6", "4/1": "bfc7e14eb46c1be0", "4/2": "ac7d5221d9e8ee9d"}
 ## Section 4 deck 0, alleys off, forms live: 8 more boxes than OLD_COLLISION["4/0"] (its courts' / bands' raised ground).
 ## Re-pinned 2026-11-28, two causes in one tree: the visible ramp guards (R2.30a: [1709, 820994112] on HEAD + that alone)
 ## and the building gaps (R2.30c: lots and tiers grown to close 3 - 5 m gaps, +20 boxes: more tiers in the rounded pin band).
-const LIVE_COLLISION_4_0 := [1729, 137987438]
+const LIVE_COLLISION_4_0 := [1773, 3313240654]
 
 
 ## Section seed s with its road forms explicitly off (every segment a street: the plan before part C).
@@ -154,7 +166,7 @@ func _col(d: CityDistrict, plates_too: bool = false) -> Array:
 	var col := d.get_node("Collision")
 	for c in col.get_children():
 		var cs := c as CollisionShape3D
-		var sz: Variant = (cs.shape as BoxShape3D).size if cs.shape is BoxShape3D else ((cs.shape as ConvexPolygonShape3D).points if cs.shape is ConvexPolygonShape3D else Vector2((cs.shape as CylinderShape3D).radius, (cs.shape as CylinderShape3D).height))
+		var sz: Variant = (cs.shape as BoxShape3D).size if cs.shape is BoxShape3D else ((cs.shape as ConvexPolygonShape3D).points if cs.shape is ConvexPolygonShape3D else ((cs.shape as ConcavePolygonShape3D).get_faces() if cs.shape is ConcavePolygonShape3D else Vector2((cs.shape as CylinderShape3D).radius, (cs.shape as CylinderShape3D).height)))
 		if plates_too and sz is Vector3 and absf((sz as Vector3).z - CityWalls.TUNNEL_PLATE) < 0.001:
 			var s := d.ring.world_to_arc(cs.transform.origin).y
 			if s > e.end.y + CityWalls.TUNNEL_DEPTH - 1.0 or s < e.position.y - CityWalls.TUNNEL_DEPTH + 1.0:
@@ -389,9 +401,21 @@ func _alley_routes() -> void:
 ## Re-captured 2026-11-28 (building gaps R2.30c, on top of the ramp guards' values above): buildings grown to close 3 - 5 m
 ## gaps (more facade bays). Was 1/0 [3723147449, 262536], 4/1 [3182994020, 323772]; live 1/0 [1904780814, 265190], 4/1
 ## [4231152098, 326344].
-const DORMANT := {"1/0": [1016822755, 263420], "4/1": [108391185, 327072]}     ## digest, triangles after parts A + B
+## Re-captured 2026-11-29 (W1.6 doors + lift cars, in the shared tree with the ceiling cover W1.5's collision-only
+## change): every road gate 13 m high with a 0.5 m reveal (baked leaf, hazard frame, keep-clear hatch, the walls
+## round it, the over-gate sign higher), the lift doorway 11.5 x 13 m (reveal, baked leaves, hazard frame, windows from
+## 14 m, the deck number's panel 14.4 m up, the aprons 11.5 m wide). Was 1/0 [1016822755, 263420], 4/1 [108391185,
+## 327072]; live 1/0 [2333869399, 266074], 4/1 [2728918501, 329644].
+## Re-captured 2026-11-29 (W1.5 ceiling cover follow-on): light strips and ribs a mech walking a ramp would pass through
+## (less than CityPlan.BRIDGE_CLEAR over the ramp, its width + 0.5 m) are left out of the drawing; 4/1 has such a ramp
+## (-404 triangles), 1/0 none. Was 4/1 [3950866430, 326441]; live 4/1 [2636400213, 329013].
+## Re-captured 2026-11-29 (overhead clearance 13 m, docs/design/collision-survey.md "Overhead clearance"): the ceiling
+## parts left out over a low ramp now below CityPlan.CREW_CLEAR (13 m, was 9.5), 4/1 -118 triangles; the pedestrian
+## streets' string lights on 15.1 m posts (were 6.2: same triangles, 1/0 live). Was 4/1 [3559304669, 326037]; live 1/0
+## [2887963903, 265899], 4/1 [1752540399, 328609].
+const DORMANT := {"1/0": [2821218488, 263245], "4/1": [3505706055, 325919]}     ## digest, triangles after parts A + B
 ## The same decks with the section's default (live) forms: captured 2026-11-23 (forms live; 1/0 has 4 form segments, 4/1 2).
-const LIVE_DRAWN := {"1/0": [2333869399, 266074], "4/1": [2728918501, 329644]}
+const LIVE_DRAWN := {"1/0": [845739910, 265899], "4/1": [2735183347, 328491]}
 
 
 static func _mix(s: int) -> Dictionary:

@@ -15,7 +15,7 @@ const GOLDEN := {"walk_speed": 12.0, "run_speed": 22.0, "strafe_scale": 1.0, "ac
 	"climb_speed": 10.0, "thrust_accel": 34.0, "air_control": 0.35, "thrust_heat": 24.0, "walk_heat": 2.5, "run_heat": 9.0,
 	"cooling": 9.0, "heat_cap": 100.0, "reboot_heat": 35.0, "reboot_time": 1.2, "auto_burn": true, "safe_land_speed": 10.0,
 	"hard_land_speed": 18.0, "auto_land_speed": 16.0, "auto_burn_heat": 24.0}
-const GOLDEN_CAPSULE := Vector2(2.2, 8.0)
+const GOLDEN_CAPSULE := Vector2(2.57, 5.64)  ## MechFit's walking capsule since jolt+tight (2026-11-29; was 2.2 x 8)
 const GOLDEN_STEP_UP := 1.2464            ## m, the Strider's max_step_up (rig.max_step() of its legs), measured before
 ## The Strider's rig / gait numbers (MechRig / Gait initial values).
 const GOLDEN_RIG := {"bob": 0.1, "lean": 0.16, "sway": 0.04, "foot_gap": 0.65, "step_margin": 0.9, "air_tuck": 0.5,
@@ -62,8 +62,10 @@ func setup() -> void:
 	eq(MechSpawn.rig_of(bulwark).model.chassis_id, "bulwark", "and its model")
 	near(MechSpawn.rig_of(bulwark).twist_max, 0.0, 1e-6, "the Bulwark's rig has no hip twist (ChassisParts twist_max)")
 	var bcap := _capsule(bulwark)
-	near(bcap.x, 3.6, 1e-4, "the Bulwark's capsule radius")
-	near(bcap.y, 8.0, 1e-4, "the Bulwark's capsule height")
+	# The walking capsule is MechFit's fit to the lower body since jolt+tight (2026-11-29; was the catalog's 3.6 x 8).
+	near(bcap.x, 2.85, 0.02, "the Bulwark's capsule radius (MechFit)")
+	near(bcap.y, 5.71, 0.02, "the Bulwark's capsule height (MechFit)")
+	near(bcap.x, MechCatalog.walk_capsule("bulwark").x, 1e-4, "and MechCatalog.walk_capsule's")
 	check(bcap.y >= bcap.x * 2.0, "a capsule is at least as tall as it is wide")
 	near(bulwark.max_step_up, 1.63, 0.05, "the Bulwark steps up %.3f m (its legs: ~1.63)" % bulwark.max_step_up)
 	near(bulwark.heat_cap, 130.0, 1e-6, "the Bulwark's heat cap (catalog)")
@@ -146,9 +148,9 @@ func _golden(m: MechController) -> void:
 		near(float(bare.get(k)), float(mv[k]), 1e-6, "a bare controller's %s is the Strider's catalog value" % k)
 	bare.free()
 	var cap := _capsule(m)
-	near(cap.x, GOLDEN_CAPSULE.x, 1e-6, "Strider capsule radius unchanged")
-	near(cap.y, GOLDEN_CAPSULE.y, 1e-6, "Strider capsule height unchanged")
-	near((m.get_node("Shape") as Node3D).position.y, GOLDEN_CAPSULE.y * 0.5, 1e-6, "Strider capsule bottom at the feet")
+	near(cap.x, GOLDEN_CAPSULE.x, 0.02, "Strider capsule radius (MechFit)")
+	near(cap.y, GOLDEN_CAPSULE.y, 0.02, "Strider capsule height (MechFit)")
+	near((m.get_node("Shape") as Node3D).position.y, cap.y * 0.5, 1e-6, "Strider capsule bottom at the feet")
 	near(m.max_step_up, GOLDEN_STEP_UP, 1e-3, "Strider step-up unchanged (%.4f)" % m.max_step_up)
 	var rig := MechSpawn.rig_of(m)
 	for k: String in GOLDEN_RIG:

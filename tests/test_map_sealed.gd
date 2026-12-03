@@ -1,4 +1,4 @@
-extends TestCase
+﻿extends TestCase
 ## The map is sealed: a mech cannot leave a deck through its boundary walls (playtest, section seed 403112: "you can fall
 ## out of the open portal off the edge of the map"). On the real stack of a few sections, with a MissionWorld wave door in
 ## most road-door gates (plus the entry / exit doors and the tram doors MissionWorld builds itself), the real mech capsule
@@ -31,6 +31,7 @@ const LATERAL := [0.0, -1.0, -0.5, 0.5, 1.0]
 
 var cap: CapsuleShape3D
 var cap_h := 0.0
+var mech_box := AABB()     ## the Strider's whole collider at rest (MechController.body_box: capsule and shell)
 var space: PhysicsDirectSpaceState3D
 var kinds_seen := {}
 var blocked_at_start := 0
@@ -44,6 +45,7 @@ func setup() -> void:
 	cap.radius = src.radius
 	cap.height = src.height
 	cap_h = src.height
+	mech_box = m.body_box()
 	m.free()
 	print("[sealed] mech capsule r %.2f h %.2f" % [cap.radius, cap.height])
 	for seed_ in SEEDS:
@@ -431,9 +433,10 @@ func _sweep(d: CityDistrict, shape: Shape3D, lift: float, from: Vector2, h: floa
 
 
 ## An air door (high on an end wall; its frame's origin at the opening's sill, mid-opening, +Z into the deck). Shut: a
-## 1 m sphere (anything small; a mech's 8 m capsule cannot fit the 6 m opening) pushed in from 3 m in front stops at the
+## 1 m sphere (anything small; a mech's collider is taller than the 6 m opening) pushed in from 3 m in front stops at the
 ## wall plane. Open: from the recess's middle, pushed at the sides, the back, up and down (straight and at angles), it
-## stays in the recess; the mech capsule pushed in at the sill from the street gets no further than the wall plane + 1 m.
+## stays in the recess; the mech's collider box (mech_box) pushed in at the sill from the street gets no further than the
+## wall plane + 1 m.
 func _air_door(seed_: int, mw: MissionWorld, id: String, state: String) -> void:
 	kinds_seen["air_" + state] = int(kinds_seen.get("air_" + state, 0)) + 1
 	var door := mw._doors[id] as MissionGateDoor
@@ -455,8 +458,13 @@ func _air_door(seed_: int, mw: MissionWorld, id: String, state: String) -> void:
 			if absf(p.x) > door.ihalf + 0.5 or p.z < -MissionAirDoors.DEPTH - 0.5 or p.y > door.room_h + 0.5 or p.y < -0.5:
 				_fail("%s: a small body pushed %s from %s got out of the recess to %s" % [label, str(dir), str(start), str(p)])
 	check(worst.z < -MissionAirDoors.DEPTH + 2.0, "%s: it reaches the recess's back (%.1f)" % [label, worst.z])
-	var cp := _cast_local(fr, cap, Vector3(0, 0.2 + cap_h * 0.5, 4.0), Vector3(0, 0, -1), 30.0)
-	check(cp.z > -1.0 - cap.radius, "%s: the mech capsule does not fit in (stopped at z %.1f)" % [label, cp.z])
+	# The whole mech (its collider's box: the walking capsule alone is shorter than the opening since the tight fit), its
+	# front 1.8 m out from the wall plane, pushed in at the sill: it gets no further than 1 m past the wall plane.
+	var bx := BoxShape3D.new()
+	bx.size = mech_box.size
+	var hz := mech_box.size.z * 0.5
+	var cp := _cast_local(fr, bx, Vector3(0, 0.2 + mech_box.size.y * 0.5, 1.8 + hz), Vector3(0, 0, -1), 30.0)
+	check(cp.z - hz > -1.0, "%s: the mech (%.1f m tall) does not fit in (its front stopped at z %.1f)" % [label, mech_box.size.y, cp.z - hz])
 	print("[sealed] %s: inside |x| <= %.1f (limit %.1f), y <= %.1f (limit %.1f), back %.1f (limit %.1f)" % [label, worst.x, door.ihalf,
 			worst.y, door.room_h, worst.z, -MissionAirDoors.DEPTH])
 
@@ -503,11 +511,17 @@ func _lift_car(seed_: int, mw: MissionWorld, id: String, state: String) -> void:
 			for dir: Vector3 in [Vector3(1, 0, 0), Vector3(-1, 0, 0), Vector3(0, 0, -1), Vector3(0, 1, 0), Vector3(1, 0, -1).normalized(),
 					Vector3(-1, 0, -1).normalized(), Vector3(1, 1, -1).normalized(), Vector3(-1, 1, 1).normalized(), Vector3(1, 0, 1).normalized()]:
 				var q := _cast_local(fr, shape, st, dir, 40.0)
-				var out_x := absf(q.x) > ch + MARGIN
+				# Past the door plane only through the doorway (within its width, under its head): judged where the centre
+				# crossed the plane (a diagonal push out of the doorway runs on along the street, past the car's lines).
+				var out_front := false
+				var left := false
+				if q.z > 0.0:
+					var cross := st + dir * (-st.z / dir.z) if dir.z > 0.0 else q
+					out_front = absf(cross.x) > MissionLiftDoor.W * 0.5 + MARGIN or cross.y > MissionLiftDoor.H + MARGIN
+					left = not out_front
+				var out_x := not left and absf(q.x) > ch + MARGIN
 				var out_back := q.z < -back - MARGIN
-				var out_up := q.y > MissionLiftDoor.CAR_H + MARGIN
-				# Past the door plane only through the doorway (within its width, under its head).
-				var out_front := q.z > 0.0 and (absf(q.x) > MissionLiftDoor.W * 0.5 + MARGIN or q.y > MissionLiftDoor.H + MARGIN)
+				var out_up := not left and q.y > MissionLiftDoor.CAR_H + MARGIN
 				if out_x or out_back or out_up or out_front:
 					_fail("%s: a %s pushed %s from %s got out of the car to %s" % [label, name_, str(dir), str(st), str(q)])
 		# Beside the doorway the front wall stops it.

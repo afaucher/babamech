@@ -17,24 +17,40 @@ const WIDTH_H: Array[float] = [1.2, 4.0, 7.5]   ## m above the floor the width r
 const WIDTH_MAX := 30.0      ## m each way a width ray looks at most
 
 
+## Half-width (m) of the chassis' movement body (MechCatalog.body_box; falls back to capsule_radius if body_box is narrower).
 static func radius_of(chassis: String) -> float:
-	return float(MechCatalog.movement(chassis, true)["capsule_radius"])
+	var box := MechCatalog.body_box(chassis, true)
+	var half_w := maxf(absf(box.position.x), absf(box.end.x))
+	return maxf(half_w, float(MechCatalog.movement(chassis, true)["capsule_radius"]))
 
 
+## Worst-case horizontal reach (m) from the up axis while turning / banking / leaning (MechCatalog.body_reach).
+static func reach_of(chassis: String) -> float:
+	return MechCatalog.body_reach(chassis, true)
+
+
+## Full height (m above feet) of the chassis' movement body (MechCatalog.body_box).
 static func height_of(chassis: String) -> float:
-	return float(MechCatalog.movement(chassis, true)["capsule_height"])
+	var box := MechCatalog.body_box(chassis, true)
+	return maxf(box.end.y, float(MechCatalog.movement(chassis, true)["capsule_height"]))
+
+
+## Local-frame AABB of the chassis' movement body (MechCatalog.body_box).
+static func box_of(chassis: String) -> AABB:
+	return MechCatalog.body_box(chassis, true)
 
 
 ## True when the capsule (radius r, height h) standing at arc (x, s) of `ring`, bottom `h0 + LIFT` above the floor, touches
 ## no static collision.
 static func clear_at(space: PhysicsDirectSpaceState3D, ring: RingFrame, x: float, s: float, r: float, h: float = 8.0,
 		h0: float = 0.0) -> bool:
-	var p := ring.arc_to_world(x, s, h0 + LIFT + h * 0.5)
+	var ch := maxf(h, 2.0 * r)
+	var p := ring.arc_to_world(x, s, h0 + LIFT + ch * 0.5)
 	var up := ring.up_at(p)
 	var q := PhysicsShapeQueryParameters3D.new()
 	var cap := CapsuleShape3D.new()
 	cap.radius = r
-	cap.height = maxf(h, 2.0 * r)
+	cap.height = ch
 	q.shape = cap
 	var fwd := ring.tangent_at(p)
 	q.transform = Transform3D(Basis(fwd.cross(up).normalized(), up, -fwd).orthonormalized(), p)
@@ -67,6 +83,13 @@ static func line_fit(space: PhysicsDirectSpaceState3D, ring: RingFrame, a: Vecto
 static func slope_fit(space: PhysicsDirectSpaceState3D, ring: RingFrame, a: Vector2, b: Vector2, r: float, h: float,
 		ha: float, hb: float) -> Dictionary:
 	var n := maxi(int(ceil(a.distance_to(b) / STEP)), 1)
+	var grade := absf(hb - ha) / maxf(a.distance_to(b), 1.0)
+	var lift := maxf(r * grade, 2.0)
+	var cyl := CylinderShape3D.new()
+	cyl.radius = r
+	cyl.height = maxf(h - lift, 2.0)
+	var q_sh := PhysicsShapeQueryParameters3D.new()
+	q_sh.shape = cyl
 	var bad := 0
 	var holes := 0
 	var first := Vector2.INF
@@ -79,7 +102,16 @@ static func slope_fit(space: PhysicsDirectSpaceState3D, ring: RingFrame, a: Vect
 			holes += 1
 			continue
 		var sh := ring.height(hit["position"])
-		if not clear_at(space, ring, p.x, p.y, r, h, sh):
+		var pos := ring.arc_to_world(p.x, p.y, sh + lift + cyl.height * 0.5)
+		var up := ring.up_at(pos)
+		var fwd := ring.tangent_at(pos)
+		q_sh.transform = Transform3D(Basis(fwd.cross(up).normalized(), up, -fwd).orthonormalized(), pos)
+		var blocked := false
+		for sh_hit: Dictionary in space.intersect_shape(q_sh, 8):
+			if _blocks(sh_hit.get("collider")):
+				blocked = true
+				break
+		if blocked:
 			bad += 1
 			if first == Vector2.INF:
 				first = p

@@ -42,8 +42,16 @@ extends TestCase
 ## Re-pinned 2026-11-28 (building gaps R2.30c, on top of the ramp guards' values above, both causes in this tree): lots and
 ## tiers grown to close 3 - 5 m gaps between buildings (plan checksums move). Was 1/0 [1505, 2687269734] / live [1509,
 ## 722119802], 4/1 [2198, 853618344] (off and live).
-const GOLDEN_COLLISION := {"1/0": [1502, 4109064320], "4/1": [2198, 1387052408]}
-const GOLDEN_LIVE := {"1/0": [1506, 2696217570], "4/1": [2198, 1387052408]}
+## Re-pinned 2026-11-28 (ceiling cover W1.5, docs/design/collision-survey.md): the deck floor slab as thick as drawn (8 m),
+## the hanging ceiling parts (girders, ducts, strips, ribs, hatches, rim beams) as closed boxes in a trimesh per 48 m of
+## arc, the capitals' / park columns' heads; meshes and plan checksums unchanged (the hash covers trimesh faces too).
+## Was 1/0 [1502, 4109064320] / live [1506, 2696217570], 4/1 [2198, 1387052408] (off and live).
+## Re-pinned 2026-11-29 (W1.5 follow-on): the park columns' trunk as its drawn octagon (was a box), the ribs / strips
+## left out over low ramps. Was 1/0 [1566, 639535] / live [1570, 2178203541], 4/1 [2272, 2573181424] (off and live).
+## Re-pinned 2026-11-29 (overhead clearance 13 m): the ribs / strips left out over a ramp now below CityPlan.CREW_CLEAR
+## (13 m, was 9.5): 4/1 moves, same shape count. Was 4/1 [2272, 4093626340] (off and live).
+const GOLDEN_COLLISION := {"1/0": [1566, 3471108649], "4/1": [2272, 3011153006]}
+const GOLDEN_LIVE := {"1/0": [1570, 1344966417], "4/1": [2272, 3011153006]}
 const FORMS_OFF := {"f_lane": 0.0, "f_pedestrian": 0.0, "f_none": 0.0}
 const FARM_TRIS_PER_M := 32.0      ## budget: lit + light-bar triangles per metre of farm wall (target ~30)
 
@@ -93,7 +101,7 @@ func _collision_hash(d: CityDistrict, plates_too: bool = false) -> Array:
 	var col := d.get_node("Collision")
 	for c in col.get_children():
 		var cs := c as CollisionShape3D
-		var sz: Variant = (cs.shape as BoxShape3D).size if cs.shape is BoxShape3D else ((cs.shape as ConvexPolygonShape3D).points if cs.shape is ConvexPolygonShape3D else Vector2((cs.shape as CylinderShape3D).radius, (cs.shape as CylinderShape3D).height))
+		var sz: Variant = (cs.shape as BoxShape3D).size if cs.shape is BoxShape3D else ((cs.shape as ConvexPolygonShape3D).points if cs.shape is ConvexPolygonShape3D else ((cs.shape as ConcavePolygonShape3D).get_faces() if cs.shape is ConcavePolygonShape3D else Vector2((cs.shape as CylinderShape3D).radius, (cs.shape as CylinderShape3D).height)))
 		if plates_too and sz is Vector3 and absf((sz as Vector3).z - CityWalls.TUNNEL_PLATE) < 0.001:
 			var s := d.ring.world_to_arc(cs.transform.origin).y
 			if s > e.end.y + CityWalls.TUNNEL_DEPTH - 1.0 or s < e.position.y - CityWalls.TUNNEL_DEPTH + 1.0:
@@ -107,7 +115,7 @@ func _shape_list(d: CityDistrict) -> Array:
 	var out := []
 	for c in d.get_node("Collision").get_children():
 		var cs := c as CollisionShape3D
-		var sz: Variant = (cs.shape as BoxShape3D).size if cs.shape is BoxShape3D else ((cs.shape as ConvexPolygonShape3D).points if cs.shape is ConvexPolygonShape3D else Vector2((cs.shape as CylinderShape3D).radius, (cs.shape as CylinderShape3D).height))
+		var sz: Variant = (cs.shape as BoxShape3D).size if cs.shape is BoxShape3D else ((cs.shape as ConvexPolygonShape3D).points if cs.shape is ConvexPolygonShape3D else ((cs.shape as ConcavePolygonShape3D).get_faces() if cs.shape is ConcavePolygonShape3D else Vector2((cs.shape as CylinderShape3D).radius, (cs.shape as CylinderShape3D).height)))
 		out.append(hash([cs.transform, sz]))
 	return out
 

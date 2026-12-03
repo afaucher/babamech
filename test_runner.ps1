@@ -63,10 +63,21 @@ if (-not $NoImport) { Update-BabamechImport $godot }
 # on the hidden desktop are windowed and need it said). AudioDirector.silent also skips the cue work itself headless.
 $script:quiet = "--audio-driver Dummy"
 
+# W1.4: every headless test process logs to its own file under test_logs\godot\ (--log-file), so tests never write or
+# rotate the player's user://logs/godot.log (Godot keeps only a few of those: a played round's log used to go).
+$script:godotLogs = Join-Path $PSScriptRoot "test_logs\godot"
+New-Item -ItemType Directory -Force -Path $script:godotLogs | Out-Null
+
 function Start-Godot([string]$Name, [string]$Extra = "", [string]$Timing = "--fixed-fps 60", [string]$Display = "--headless") {
+    $tag = $Name
+    foreach ($k in @("--net-link", "--net-role", "--net-index")) {
+        $m = [regex]::Match($Extra, [regex]::Escape($k) + '\s+(\S+)')
+        if ($m.Success) { $tag += "." + $m.Groups[1].Value }
+    }
+    $glog = Join-Path $script:godotLogs "$tag.log"
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $godot
-    $psi.Arguments = "--path `"$PSScriptRoot`" $Display $Timing $script:quiet -- --run-test $Name $Extra"
+    $psi.Arguments = "--path `"$PSScriptRoot`" $Display $Timing $script:quiet --log-file `"$glog`" -- --run-test $Name $Extra"
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $true
     $psi.RedirectStandardOutput = $true

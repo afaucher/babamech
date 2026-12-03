@@ -367,7 +367,7 @@ const RAMP_UP_START := 18.0     ## m up the ramp from this deck's end a ramp gro
 const SHAFT_SPREAD := 2.5       ## m: a shaft group's units start this far apart inside the shaft opening
 const SHAFT_UNDER := 1.5        ## m under the upper deck's floor a shaft group starts (inside the opening)
 const SHAFT_MIN_GAP := 6.0      ## m: no decks this close (a test fixture): no descent
-const LIFT_DOOR_HALF := 5.0     ## m: half the lift door's clear width (MissionLiftDoor.W: two 5 m leaves)
+const LIFT_DOOR_HALF := CityDims.LIFT_DOOR_W * 0.5     ## m: half the lift door's clear width (CityDims owns it)
 const LIFT_STEP_OUT := 4.0      ## m in front of the lift door a unit steps to before heading for its spot
 
 
@@ -442,28 +442,70 @@ func connector_arrival(source_def: Dictionary, deck: int) -> Dictionary:
 	return {}
 
 
+## True when a group of `source_def` on `deck` can be staged ahead of its open_at inside its connector (W1.7): a ramp,
+## shaft or car-less lift with its geometry (connector_arrival answers).
+func can_stage_connector(source_def: Dictionary, deck: int) -> bool:
+	return not connector_arrival(source_def, deck).is_empty()
+
+
 ## Ramp / shaft group: each unit starts at the connector (ramp: queued on the far deck behind the ramp's lip, in its lane;
 ## shaft: inside the opening under the upper floor) and walks / flies its arrival kinematically (EnemyBase.roll_out) to the
 ## spot the spawner gave it on this deck; the AI takes over there. Its spawn_deck stays this deck (re-homing skips units
-## rolling out).
-func _arrive_through_connector(entry: Dictionary, specs: Array[Dictionary], spawned: Array[EnemyBase]) -> void:
+## rolling out). `stage` (W1.7, an Array): instead of starting the arrival now, each unit is left dormant (staged) at its
+## start and {e, path, wait} is appended for roll_out_wave() at its open_at. A ramp group's start is moved up the ramp
+## until no crew mech sees it (_ramp_start_up). False when the connector's geometry is missing (nothing was placed).
+## `plan` (connector_plan, optional): the starts computed before the units were created (_release_wave_entry puts them
+## in the specs, so a unit is created AT its start and its "add" to the clients carries the start, never the goal).
+func _arrive_through_connector(entry: Dictionary, specs: Array[Dictionary], spawned: Array[EnemyBase],
+		stage: Variant = null, plan: Array = []) -> bool:
+	var src_def: Dictionary = entry["source"]
+	var cp := plan if not plan.is_empty() else connector_plan(entry, specs)
+	if cp.is_empty():
+		return false
+	for i in mini(spawned.size(), cp.size()):
+		var e := spawned[i]
+		var c: Dictionary = cp[i]
+		e.up = c["up"]
+		if e.is_inside_tree():
+			e.global_transform = c["xf"]
+		else:
+			e.transform = c["xf"]
+		var path: Array[Vector3] = c["path"]
+		if stage is Array:
+			e.staged = true
+			(stage as Array).append({"e": e, "path": path, "wait": float(c["wait"]), "src": str(src_def.get("id", ""))})
+		else:
+			e.roll_out(path, float(c["wait"]))
+	return true
+
+
+## Where each unit of a ramp / shaft / car-less lift group (specs of `entry`) starts and how it arrives: per spec
+## {xf (world start transform, facing its first path point), up, path: [arc x, s, h], wait (s)}; [] when the connector's
+## geometry is missing. Pure placement (the ramp start reads the crew's sightlines, _ramp_start_up): no unit needed.
+func connector_plan(entry: Dictionary, specs: Array[Dictionary]) -> Array:
+	var out: Array = []
 	var src_def: Dictionary = entry["source"]
 	var deck := int(entry["deck"])
 	var arr := connector_arrival(src_def, deck)
 	if arr.is_empty():
-		return
+		return out
 	var ring_h := deck_ring(deck)
-	for i in mini(spawned.size(), specs.size()):
-		var e := spawned[i]
+	var ramp_up := RAMP_UP_START
+	if str(arr["kind"]) == "ramp":
+		var p0: Array = arr["path"]
+		var lip0 := ring_h.world_to_arc(p0[1] as Vector3)
+		var end0 := ring_h.world_to_arc(p0[2] as Vector3)
+		ramp_up = _ramp_start_up(ring_h, end0, lip0 - end0, float(arr["xc"]) - end0.x, (specs.size() - 1) / 2, deck)
+	for i in specs.size():
 		var sp := specs[i]
 		var goal := Vector3(float(sp["x"]), float(sp["s"]), float(sp["h"]))
-		var air := BayFormation.is_air(e.enemy_type)
-		var r := BayFormation.radius_of(e.enemy_type)
+		var air := BayFormation.is_air(str(sp["type"]))
+		var r := BayFormation.radius_of(str(sp["type"]))
 		var path: Array[Vector3] = []
 		var start_w: Vector3
 		var wait := 0.0
 		if str(arr["kind"]) == "lift":
-			# Just behind the leaves (hidden while they are shut), across the 10 m door; out once the doors are open.
+			# Just behind the leaves (hidden while they are shut), across the lift door; out once the doors are open.
 			var fxf: Transform3D = arr["frame"]
 			var lat := clampf((float(i % 3) - 1.0) * 3.0, -(LIFT_DOOR_HALF - r), LIFT_DOOR_HALF - r)
 			start_w = fxf * Vector3(lat, 0.0, -1.0 - float(i / 3) * 2.5)
@@ -483,7 +525,7 @@ func _arrive_through_connector(entry: Dictionary, specs: Array[Dictionary], spaw
 			var lip_a := ring_h.world_to_arc(pts[1] as Vector3)
 			var end_a := ring_h.world_to_arc(pts[2] as Vector3)
 			var along := lip_a - end_a
-			var up_d := minf(RAMP_UP_START + ARRIVE_QUEUE * float(rank), along.length())
+			var up_d := minf(ramp_up + ARRIVE_QUEUE * float(rank), along.length())
 			var st_a := end_a + along.normalized() * up_d if along.length() > 0.01 else end_a
 			start_w = ring_h.arc_to_world(st_a.x + lane, st_a.y, st_a.z)
 			path.append(Vector3(end_a.x + lane, end_a.y, end_a.z))
@@ -500,16 +542,70 @@ func _arrive_through_connector(entry: Dictionary, specs: Array[Dictionary], spaw
 		var up := ring_h.up_at(start_w)
 		var f := ring_h.arc_to_world(path[0].x, path[0].y, path[0].z) - start_w
 		f -= up * f.dot(up)
-		e.up = up
-		var xf := Transform3D(e.transform.basis, start_w)
+		var base_b := ring_h.basis_at_arc(float(sp["s"]))
+		var xf := Transform3D(Basis(base_b.y, float(sp.get("yaw_arc", 0.0))) * base_b, start_w)
 		if f.length_squared() > 1e-4:
 			f = f.normalized()
 			xf = Transform3D(Basis(f.cross(up).normalized(), up, -f), start_w)
-		if e.is_inside_tree():
-			e.global_transform = xf
-		else:
-			e.transform = xf
-		e.roll_out(path, wait)
+		out.append({"xf": xf, "up": up, "path": path, "wait": wait})
+	return out
+
+
+const RAMP_HIDE_STEP := 6.0     ## m between the ramp starts _ramp_start_up tries
+const RAMP_SEEN_RANGE := 150.0  ## m: a crew mech farther than this from a start does not count as seeing it
+const CREW_EYE_H := 8.0         ## m over a crew mech's feet its view is taken from (the chase camera rides about there)
+
+
+## W1.7 / R2.24 ("never appear in the open"): how far up the ramp from this deck's end (arc `end_a`, `along` = the far lip
+## - end_a) a ramp group of `ranks` + 1 ranks starts: RAMP_UP_START when no crew mech sees any of its ranks (a ray from
+## the mech's eye, CREW_EYE_H, to the unit's chest is blocked, or the mech is over RAMP_SEEN_RANGE m away), else the first
+## RAMP_HIDE_STEP step further up where none sees them, at most the lip. Host only, at the order (positions are the
+## host's; the units are streamed).
+func _ramp_start_up(ring_h: RingFrame, end_a: Vector3, along: Vector3, lane: float, ranks: int, _deck: int) -> float:
+	var span := along.length()
+	if span <= 0.01 or world == null:
+		return RAMP_UP_START
+	var space := world.space()
+	if space == null:
+		return RAMP_UP_START
+	var dir := along / span
+	var eyes: Array[Vector3] = []
+	var excl: Array[RID] = []
+	for t: CombatTarget in world.targets:
+		if not is_instance_valid(t) or t.team != "player" or (t is AssetTarget) or not t.is_inside_tree():
+			continue
+		var tp := t.global_position
+		eyes.append(tp + ring_h.up_at(tp) * CREW_EYE_H)
+		if t is PlayerTarget and is_instance_valid((t as PlayerTarget).mech):
+			excl.append((t as PlayerTarget).mech.get_rid())
+	if eyes.is_empty():
+		return RAMP_UP_START
+	var q := PhysicsRayQueryParameters3D.new()
+	q.exclude = excl
+	var u := RAMP_UP_START
+	var last := maxf(span - ARRIVE_QUEUE * float(ranks), RAMP_UP_START)
+	while u < last:
+		var seen := false
+		for r in ranks + 1:
+			var a := end_a + dir * minf(u + ARRIVE_QUEUE * float(r), span)
+			var w := ring_h.arc_to_world(a.x + lane, a.y, a.z)
+			var chest := w + ring_h.up_at(w) * 2.5
+			for eye: Vector3 in eyes:
+				var d := eye.distance_to(chest)
+				if d > RAMP_SEEN_RANGE:
+					continue
+				q.from = eye
+				q.to = chest
+				var h := space.intersect_ray(q)
+				if h.is_empty() or eye.distance_to(h["position"] as Vector3) >= d - 1.5:
+					seen = true
+					break
+			if seen:
+				break
+		if not seen:
+			return u
+		u += RAMP_HIDE_STEP
+	return last
 
 
 func _release_wave_entry(entry: Dictionary) -> Array[EnemyBase]:
@@ -518,9 +614,24 @@ func _release_wave_entry(entry: Dictionary) -> Array[EnemyBase]:
 	var use_plan := entry["plan"] as CityPlan
 	var use_ring := entry["ring"] as RingFrame
 	var specs: Array[Dictionary] = entry["specs"]
+	# A ramp / shaft / car-less lift group is created AT its start in the connector (W1.7: EnemySync's "add" carries the
+	# creation transform, so a client never sees it at its goal spot in the open first).
+	var cplan: Array = []
+	if not specs.is_empty() and not bool(specs[0].get("staged", false)):
+		cplan = connector_plan(entry, specs)
+		for i in cplan.size():
+			specs[i]["start_xform"] = (cplan[i] as Dictionary)["xf"]
+			specs[i]["start_up"] = (cplan[i] as Dictionary)["up"]
 	var spawned := EnemySpawner.spawn_specs(specs, use_plan, use_ring, world, self,
 		int(entry["seed"]), bool(entry["skip_meshes"]), "", deck, wave_id)
 	_wave_spawned_total[wave_id] = int(_wave_spawned_total.get(wave_id, 0)) + spawned.size()
+	# Connector staging (W1.7): a ramp / shaft / car-less lift group ordered ahead of its open_at is created now, dormant at
+	# its start in the connector (out of the crew's sight), and walks its arrival from roll_out_wave() at open_at.
+	if not cplan.is_empty() and bool((entry["source"] as Dictionary).get("stage", false)):
+		var cl: Array = _staged.get(wave_id, [])
+		_arrive_through_connector(entry, specs, spawned, cl, cplan)
+		_staged[wave_id] = cl
+		return spawned
 	# Gate-bay staging: units created in a closed bay wait (dormant) for roll_out_wave() when the door is passable.
 	if not specs.is_empty() and bool(specs[0].get("staged", false)):
 		var lst: Array = _staged.get(wave_id, [])
@@ -528,11 +639,13 @@ func _release_wave_entry(entry: Dictionary) -> Array[EnemyBase]:
 			var path: Array[Vector3] = []
 			for p: Variant in specs[i].get("exit", []):
 				path.append(p as Vector3)
-			lst.append({"e": spawned[i], "path": path, "wait": float(specs[i].get("exit_wait", 0.0))})
+			lst.append({"e": spawned[i], "path": path, "wait": float(specs[i].get("exit_wait", 0.0)),
+				"src": str((entry["source"] as Dictionary).get("id", ""))})
 		_staged[wave_id] = lst
 		return spawned
 	# Ramp / shaft groups come in through their connector (playtest R2.24: never appear in the open with no source).
-	_arrive_through_connector(entry, specs, spawned)
+	if not cplan.is_empty():
+		_arrive_through_connector(entry, specs, spawned, null, cplan)
 	# Wave units arrive immediately hunting the nearest standing crew mech on their deck (docs/design/mission-objectives.md §5.7).
 	var src_def: Dictionary = entry["source"]
 	var sx := float(src_def.get("x", 0.0))
@@ -552,10 +665,21 @@ func _release_wave_entry(entry: Dictionary) -> Array[EnemyBase]:
 
 
 ## Host: the door of a staged group is passable: wake its units, give each its hunt target and its roll-out lane
-## (BayFormation: row by row). Returns the units rolled out.
-func roll_out_wave(wave_id: String) -> int:
-	var lst: Array = _staged.get(wave_id, [])
-	_staged.erase(wave_id)
+## (BayFormation: row by row). Returns the units rolled out. `src` (optional): only the load staged at that source (a wave's
+## follow-up may wait staged at another source); the rest stays staged.
+func roll_out_wave(wave_id: String, src: String = "") -> int:
+	var all: Array = _staged.get(wave_id, [])
+	var lst: Array = []
+	var keep: Array = []
+	for st: Dictionary in all:
+		if src == "" or str(st.get("src", "")) == src:
+			lst.append(st)
+		else:
+			keep.append(st)
+	if keep.is_empty():
+		_staged.erase(wave_id)
+	else:
+		_staged[wave_id] = keep
 	var n := 0
 	var deck := -1
 	for st: Dictionary in lst:
@@ -1111,7 +1235,7 @@ func request_dropship(target_pos: Vector3, deck: int) -> EnemyDropDrone:
 	# NOW (none built, sealed, not usable) gets no dropship: the call is dropped (the scout's director call still goes to
 	# a ground source). There is no in-deck appear point any more.
 	var drop_a := d_ring.world_to_arc(zone["drop"] as Vector3) if d_ring != null else Vector3.ZERO
-	var air := pick_air_door(deck, Vector2(drop_a.x, drop_a.y), true)
+	var air := pick_air_door(deck, Vector2(drop_a.x, drop_a.y), true, true)
 	if air.is_empty():
 		print("[enemy] dropship on deck %d dropped: no usable air door" % deck)
 		return null
@@ -1141,7 +1265,9 @@ func request_dropship(target_pos: Vector3, deck: int) -> EnemyDropDrone:
 	add_enemy(ds)
 	var now := air_door_clock()
 	ds.air_ordered_at = now
-	order_air_door(str(air["id"]), deck, now + EnemyDropDrone.AIR_ORDER_LEAD, EnemyDropDrone.AIR_ARRIVE_HOLD, true)
+	# W1.7: the ship exists (dormant in the shut recess) AIR_STAGE_LEAD s before the leaves start to move, so its "add"
+	# reaches every client before the door opens.
+	order_air_door(str(air["id"]), deck, now + EnemyDropDrone.AIR_STAGE_LEAD, EnemyDropDrone.AIR_ARRIVE_HOLD, true)
 	return ds
 
 
@@ -1157,7 +1283,8 @@ func mission_world() -> Object:
 ## hull at door height) and it is not sealed. Score: the straight distance from its `out` point to `near`, + AIR_SEEN_PENALTY
 ## when `hidden_from_crew` and a standing crew mech on the deck is within AIR_SEEN_R of `out` with a clear sightline over
 ## the plan's buildings (a cheap check: the crew should not watch it come out). Deterministic (ties: lower index).
-func pick_air_door(deck: int, near: Vector2, hidden_from_crew: bool) -> Dictionary:
+## `need_shut` (a ship coming OUT, W1.7): only a door fully shut now (never create a ship in a recess the crew can see into).
+func pick_air_door(deck: int, near: Vector2, hidden_from_crew: bool, need_shut: bool = false) -> Dictionary:
 	if not air_doors_enabled:
 		return {}
 	var mw := mission_world()
@@ -1176,7 +1303,8 @@ func pick_air_door(deck: int, near: Vector2, hidden_from_crew: bool) -> Dictiona
 		var d: Dictionary = mw.call("air_door", deck, i)
 		if not bool(d.get("ok", false)) or not bool(d.get("usable", true)):
 			continue
-		if str((mw.call("source_state", d["id"]) as Dictionary).get("state", "")) == "sealed":
+		var dst := str((mw.call("source_state", d["id"]) as Dictionary).get("state", ""))
+		if dst == "sealed" or (need_shut and dst != "shut" and dst != ""):
 			continue
 		var oa := d_ring.world_to_arc(d["out"] as Vector3) if d_ring != null else Vector3((d["out"] as Vector3).x, (d["out"] as Vector3).z, 0.0)
 		var out2 := Vector2(oa.x, oa.y)

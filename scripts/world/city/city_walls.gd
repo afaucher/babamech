@@ -12,8 +12,9 @@ const HULL_SILL := 8.0       ## solid base of the hull's window wall
 # mission, a baked shut leaf otherwise) and the tram door, the same door "just a different size", with a dark tunnel
 # behind it. The spine's old 50 m gates (kind portal / blast_door / collapsed) become a road door on the main road
 # (section_gates); the rest of the old span is plain wall.
-const ROAD_DOOR_W := 14.0    ## m: a road door's gate in the wall (12.8 m clear between its jambs: MissionProps.gate_half)
-const ROAD_DOOR_H := 9.0     ## m: its height
+const ROAD_DOOR_W := 14.0    ## m: a road door's gate in the wall (13.0 m clear between its jambs since W1.6: clear_half)
+const ROAD_DOOR_H := 9.0     ## m: its height when the plan names none, and the size a door's frame scales from (every
+                             ## height comes from the plan's gate: 13 m since W1.6, SectionPlan)
 const TRAM_DOOR_W := 3.8     ## m: the tram door's clear width (its gate in the wall is exactly this: no reveal)
 const TRAM_DOOR_H := 4.6     ## m: its clear height
 const TUNNEL_DEPTH := 40.0   ## m from the wall plane to the tram tunnel's back plate (inner face)
@@ -41,13 +42,11 @@ static func section_gates(sec: SectionPlan, deck: int, side: int) -> Array:
 			out.append({"a": mid - width * 0.5, "b": mid + width * 0.5, "h": th, "kind": "tram_door", "role": ""})
 			continue
 		var spine: bool = side >= 2 and str(g["axis"]) == "s" and int(g["line"]) == sec.spine_line
-		var h := 9.0
-		if spine:
-			if kind == "portal" or width > ROAD_DOOR_W + 0.01:
-				var av := sec.lane_x("avenue")
-				mid = (av.x + av.y) * 0.5
-				width = ROAD_DOOR_W
-			h = float(g.get("h", ROAD_DOOR_H))
+		var h := float(g.get("h", ROAD_DOOR_H))     # the plan's height (the entry / exit cargo door: SectionPlan's 13 m)
+		if spine and (kind == "portal" or width > ROAD_DOOR_W + 0.01):
+			var av := sec.lane_x("avenue")
+			mid = (av.x + av.y) * 0.5
+			width = ROAD_DOOR_W
 		out.append({"a": mid - width * 0.5, "b": mid + width * 0.5, "h": h, "kind": "collapsed" if kind == "collapsed" else "blast_door",
 				"role": role})
 	if side >= 2 and deck == 0 and not _has_tram_door(sec):
@@ -66,11 +65,22 @@ static func _has_tram_door(sec: SectionPlan) -> bool:
 	return false
 
 
-## Half the clear opening of gate g: a road door's gate keeps 0.6 m of reveal each side (its jambs), a tram door's gate
+## Half the clear opening of gate g: a road door's gate keeps `reveal(g)` m each side (its jambs), a tram door's gate
 ## is its clear width.
 static func clear_half(g: Dictionary) -> float:
 	var w := float(g["b"]) - float(g["a"])
-	return w * 0.5 if str(g.get("kind", "")) == "tram_door" else w * 0.5 - 0.6
+	return w * 0.5 if str(g.get("kind", "")) == "tram_door" else w * 0.5 - reveal(g)
+
+
+const REVEAL := 0.6          ## m: an air door's reveal each side of its clear opening (MissionAirDoors; road doors before W1.6)
+const CARGO_REVEAL := 0.5    ## m: every road door's (W1.6: 13.0 m clear in a 14 m gate, 11.0 in a 12 m one)
+
+## m between gate g's edge in the wall and its clear opening (the throat's half is clear_half + reveal): CARGO_REVEAL for
+## every road door (kind blast_door / collapsed: the entry / exit doors and the wave gates alike, W1.6: crews walk into
+## wave bays too), REVEAL for anything else that keeps one (an air door).
+static func reveal(g: Dictionary) -> float:
+	var kind := str(g.get("kind", ""))
+	return CARGO_REVEAL if kind == "blast_door" or kind == "collapsed" else REVEAL
 
 
 ## The map's edge (CityPlan.boundary()): bulkheads (panels between buttress fins, a gallery band) and window walls (a
@@ -318,14 +328,7 @@ static func _farm_wall(geo: CityGeo, lights: CityGeo, across: bool, at: float, i
 						_farm_band(lights, across, at, inward, ux, br[j], br[j + 1], y - FARM_BAR_H * 0.5, y + FARM_BAR_H * 0.5,
 								z0, z0 + FARM_BAR_D, CityPalette.c("strip"), CityGeo.PZ | CityGeo.NY)
 	# Fins: every pitch, plus one at each end of the wall.
-	var fins: Array[float] = [u0 + FARM_FIN_W * 0.5, u1 - FARM_FIN_W * 0.5]
-	k = ceilf(u0 / pitch)
-	while k * pitch < u1:
-		var u := k * pitch
-		k += 1.0
-		if absf(u - fins[0]) > 2.0 and absf(u - fins[1]) > 2.0:
-			fins.append(u)
-	for u in fins:
+	for u in farm_fins(u0, u1, across):
 		if u < wa or u >= wb:
 			continue
 		var y0 := _farm_floor(gates, u - FARM_FIN_W * 0.5, u + FARM_FIN_W * 0.5)
@@ -361,6 +364,20 @@ static func _farm_wall(geo: CityGeo, lights: CityGeo, across: bool, at: float, i
 			var ye := float(yy[1]) - (0.0 if is_equal_approx(float(yy[1]), h - 2.2) else 0.5)
 			if ye - ya > 3.0:       # an air door's frame splits the rack: one under it, one over it
 				_farm_rack(geo, _wframe(geo, across, at, inward, uc), ya, ye, yb == 0.0 and is_equal_approx(ya, rb), look)
+
+
+## The farm wall's fin centres along u0 .. u1 (a wall across the arc when `across`): every pitch, plus one at each end of
+## the wall (one within 2 m of an end fin is left out). MissionGateDoor keeps its frame's upright faces off their sides.
+static func farm_fins(u0: float, u1: float, across: bool) -> Array[float]:
+	var pitch := FARM_PITCH_X if across else FARM_PITCH_S
+	var fins: Array[float] = [u0 + FARM_FIN_W * 0.5, u1 - FARM_FIN_W * 0.5]
+	var k := ceilf(u0 / pitch)
+	while k * pitch < u1:
+		var u := k * pitch
+		k += 1.0
+		if absf(u - fins[0]) > 2.0 and absf(u - fins[1]) > 2.0:
+			fins.append(u)
+	return fins
 
 
 ## The top of the gate whose edge is at u (its lintel), 0 if no gate edge is there.
@@ -582,7 +599,7 @@ static func _gate(geo: CityGeo, across: bool, at: float, inward: float, g: Dicti
 		# A hatched keep-clear box on the road in front of the gate.
 		var n := int(half * 2.0 / 2.0)
 		for k in n:
-			var gx := ga + 0.6 + (float(k) + 0.25) * (half * 2.0 / float(n))
+			var gx := ga + reveal(g) + (float(k) + 0.25) * (half * 2.0 / float(n))
 			_wrect(geo, across, at + inward * 1.5, inward, 5.0, gx, gx + 0.5, CityStreets.MARK, CityPalette.c("marking_yellow"), true)
 	if not g.get("frame", true):    # a MissionWorld door draws its own frame
 		return

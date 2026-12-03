@@ -123,8 +123,9 @@ func _hooks(strider: MechController, bulwark: MechController, gate: MechControll
 	check(w.hover_mode, "the Wasp flies (catalog move == hover)")
 	eq(MechSpawn.rig_of(w).model.chassis_id, "wasp", "and its model")
 	var cap := (w.get_node("Shape") as CollisionShape3D).shape as CapsuleShape3D
-	near(cap.radius, 2.2, 1e-4, "Wasp capsule radius 2.2")
-	near(cap.height, 5.0, 1e-4, "Wasp capsule height 5")
+	# MechFit's walking capsule (its landing legs standing) since jolt+tight (2026-11-29; was the catalog's 2.2 x 5).
+	near(cap.radius, 0.79, 0.02, "Wasp capsule radius (MechFit)")
+	near(cap.height, 1.58, 0.02, "Wasp capsule height (MechFit)")
 	near(w.heat_cap, 90.0, 1e-6, "Wasp heat cap 90")
 	near(w.cooling, 9.0, 1e-6, "Wasp cooling 9")
 	var mv := MechCatalog.movement("wasp", true)
@@ -380,7 +381,7 @@ func _ceiling() -> void:
 	_slab(c + Vector3((hole + wd) * 0.5, 0, 0), Vector3(wd, 2, hole))
 	# Under the solid part: stops under it, no speed piles up, and the hold does not push into it.
 	await _place(Vector3(-150 + 20, 0.05, 150), true)
-	near(w.headroom(), 40.0 - 5.0, 0.3, "headroom under the slab (%.2f)" % w.headroom())
+	near(w.headroom(), 40.0 - w.body_top(), 0.3, "headroom under the slab: the free air over the body's top (%.2f)" % w.headroom())
 	_inputs(Vector2.ZERO, 1.0)
 	var vmax := 0.0
 	for i in _steps(8.0):
@@ -388,15 +389,16 @@ func _ceiling() -> void:
 		w.heat = 0.0
 		if i > _steps(6.0):
 			vmax = maxf(vmax, absf(w.velocity.y))
-	var top := w.global_position.y + 5.0
-	check(top > 39.5 and top <= 40.05, "stops under the slab (capsule top %.2f, slab at 40)" % top)
+	var top := w.global_position.y + w.body_top()
+	check(top > 39.3 and top <= 40.05, "the climb eases to a stop HEAD_MARGIN under the slab (body top %.2f, slab at 40)" % top)
 	check(vmax < 0.6, "no vertical speed piles up against it (%.2f)" % vmax)
-	check(w.headroom() < 0.5, "headroom ~0 against it (%.2f)" % w.headroom())
+	check(w.headroom() < MechController.HEAD_MARGIN + 0.2, "headroom ~HEAD_MARGIN against it (%.2f)" % w.headroom())
 	_inputs()
-	for i in _steps(3.0):
+	for i in _steps(4.0):
 		await get_tree().physics_frame
-	var top2 := w.global_position.y + 5.0
-	check(top2 < 40.0 - 0.2 and top2 > 38.5, "released, it holds just under the slab (top %.2f)" % top2)
+	var feet2 := w.global_position.y
+	var want2 := 40.0 - ChaseCamera.hold_clearance("wasp")
+	near(feet2, want2, 0.2, "released, the hold keeps the camera's room under the slab (feet %.2f, want %.2f)" % [feet2, want2])
 	# Through the opening: up, hold above, back down, land on the floor.
 	await _place(Vector3(-150, 0.05, 150), true)
 	_inputs(Vector2.ZERO, 1.0)

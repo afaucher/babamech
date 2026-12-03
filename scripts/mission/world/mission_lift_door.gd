@@ -16,17 +16,19 @@ extends Node3D
 ## move, as MissionGateDoor), so a shut door stops units, sight and fire (CombatWorld's physics rays).
 ## The baked shut doors in the district mesh are hidden while this door exists (hide_fill; MissionWorld restores them).
 
-const W := CityDims.LIFT_DOOR_W            ## the doorway's clear width (two leaves of W / 2)
-const H := CityBuildings.LIFT_DOOR_H       ## its clear height
+const W := CityDims.LIFT_DOOR_W            ## the doorway's clear width (two leaves of W / 2; 11.5 m, an alias: CityDims owns it)
+const H := CityBuildings.LIFT_DOOR_H       ## its clear height (13 m)
 const WALL := CityBuildings.LIFT_WALL      ## the core's front wall at the doorway (the leaves run in it)
 const CAR_HALF := 8.0        ## m: half the car's interior width (14 m usable after MARGIN; two Bulwark capsules, 7.2 m, abreast)
 const CAR_BACK := 18.5       ## m from the door plane to the car's back wall (inner face)
-const CAR_H := 10.0          ## m: the car's roof underside above the frame's floor
+const CAR_H := 14.0          ## m: the car's roof underside above the frame's floor (W1.6: 1 m over the 13 m doorway; was 10)
 const MARGIN := 1.0          ## m kept clear along the car's side walls (source_bay's usable width)
 const USE_FROM := 1.5        ## m behind the door plane where the usable floor starts (past the front wall)
 const BACK_MARGIN := 1.0     ## m kept clear of the back wall (usable depth ends car_back - BACK_MARGIN: 16 m)
 const LIGHT_DROP := 0.25     ## m the light bars hang below the roof: the lowest thing in the car
-const MIN_CAR := Vector2(5.5, 12.0)   ## the smallest car built (half width, back): below it the lift keeps its solid core
+## The smallest car built (half width, back): below it the lift keeps its solid core. W1.6: 13.5 m wide inside at least
+## (was 11), so the W doorway always has 1 m of front wall each side.
+const MIN_CAR := Vector2(W * 0.5 + 1.0, 12.0)
 const SIDE_MIN := 1.0        ## m of core kept beside / behind the car (and the open leaves' pockets beside the doorway)
 
 var leaves: Array[Node3D] = []
@@ -212,6 +214,7 @@ func _build_collision(d: CityDistrict) -> void:
 	_box(I, -hw, hw, -WALL, 0.0, H, y1)                         # over it
 	_box(I, -ch, ch, -car_back, -WALL, CAR_H, y1)               # the roof
 	door_shape = MissionProps.box_shape(body, I, Vector3(0, (y0 + H) * 0.5, -WALL * 0.5), Vector3(W, H - y0, WALL))
+	MissionProps.split_body(body, [door_shape], "lift_car")      # one body per wall (Jolt: MissionProps.split_body)
 
 
 func _box(xf: Transform3D, x0: float, x1: float, z0: float, z1: float, y0: float, y1: float) -> void:

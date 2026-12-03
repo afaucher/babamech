@@ -23,8 +23,13 @@ weapons, damage, net stream and bots keep talking to the same node. The biped pa
 | Vertical | thrusters | hot thrusters | Space climbs, Ctrl descends, 9 m/s |
 | Accel | 30 | 14 | 22, with drift (it slides, it does not stop dead) |
 
-- **Altitude**: no gravity while flying. With no climb input it holds height above the ground or roof under it, so it
-  rises over buildings on its own. **No artificial ceiling** (user, 2026-11-26: "Why do we want a ceiling. We need to
+- **Altitude**: no gravity while flying. With no climb input it holds its set height above the deck floor (built
+  2026-11-28 after Wasp playtest 1, W1.1: it used to hold height above the ground or roof under it, which climbed over
+  a roof into the slab and sank after). Space / Ctrl set that height (where the pilot releases; a take-off tap gives
+  hover_height). A roof or wall in its path only lifts it to hover_height over the top (look-ahead hover_ahead 1.6 s),
+  then it drops back; a wall up to the slab (a building's face, the wall over a door) never lifts it, and it keeps its
+  height over shafts and ramp holes. Under a slab the automatic hold keeps the chase camera's pivot + 3 m of free air
+  (W1.2); the pilot's climb may go up to 0.5 m under the slab. **No artificial ceiling** (user, 2026-11-26: "Why do we want a ceiling. We need to
   be able to fly between decks."): the only limit is the world itself, the underside of the deck above, and it flies
   up or down through ceiling openings and shafts to change deck. What keeps it honest at height is heat (climbing
   costs) and enemy anti-air, not a cap.
@@ -37,8 +42,11 @@ weapons, damage, net stream and bots keep talking to the same node. The biped pa
 - **Falls**: the Wasp has no fall-damage legs. A hard landing (shutdown at height) damages the **torso** by the same
   share a walker's legs would lose. There is no automatic landing burn: the pilot (or the bot) must come down before
   overheating.
-- **Body**: capsule radius 2.2 m (the Strider's), about 5 m tall: it fits everywhere the Strider fits, including alleys;
-  the fans (8.75 m across) overhang it, as the Bulwark's hull overhangs its capsule.
+- **Body** (jolt+tight, 2026-11-29; MechFit, MechCatalog "THE COLLIDER"): a walking capsule r 0.79 x 1.58 m on its
+  landing legs, plus one box per rigid part riding the rig (hull, nose, struts, mounts, the head, both fans through their
+  tilt and the bank): standing 9.0 m across, 8.1 m tall; worst case (MechCatalog.body_box / body_reach) 9.94 m across,
+  8.45 m tall, reach 5.41 m. The legs pass through things; `tests/test_mech_envelope.gd` asserts the shell holds the
+  rigid parts in every pose. (Until then: capsule r 2.2 x 5 m plus full-body boxes, 9.68 m across, 8.07 m tall.)
 - **Between decks**: it may fly through ceiling openings and shafts; ramps work too (it just flies along them).
 
 ## 2. Damage

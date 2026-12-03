@@ -161,7 +161,8 @@ func _judge(all: Dictionary, client: int) -> void:
 			eq(str(seen[1]), expect[ps], "peer %d: peer %s's model is a %s" % [viewer, ps, expect[ps]])
 			eq(str(seen[2]), str(mine[2]), "peer %d: peer %s's loadout is its owner's" % [viewer, ps])
 			near(float(seen[3]), float(MechCatalog.movement(expect[ps])["walk_speed"]), 1e-6, "peer %d: peer %s's movement numbers" % [viewer, ps])
-			near(float(seen[4]), float(MechCatalog.movement(expect[ps])["capsule_radius"]), 1e-6, "peer %d: peer %s's capsule" % [viewer, ps])
+			# The walking capsule is MechFit's, derived from the art the peer shows (jolt+tight, 2026-11-29: was the catalog's).
+			near(float(seen[4]), float(mine[4]), 1e-4, "peer %d: peer %s's capsule is its owner's" % [viewer, ps])
 			near(float(seen[5]), float(mine[5]), 1e-3, "peer %d: peer %s's step-up is its owner's" % [viewer, ps])
 			eq(bool(seen[6]), int(ps) != viewer, "peer %d: peer %s's mech is %s" % [viewer, ps, "a puppet" if int(ps) != viewer else "its own"])
 		for ps: String in r["obs"]:

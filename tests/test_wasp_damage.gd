@@ -149,6 +149,7 @@ func _fan_loss_in_air() -> void:
 	check(pt.disabled and pt.disable_cause == "leg_l", "a destroyed fan downs the Wasp (the walkers' rule)")
 	eq(w.working_fans(), 1, "working_fans 1")
 	check(w.downed and not w.can_fly(), "downed: can_fly false")
+	_dead_fan_look(true)
 	var x0 := Vector2(w.global_position.x, w.global_position.z)
 	await _run(5.0, func() -> bool: return w.grounded())
 	await _run(0.2)
@@ -170,11 +171,37 @@ func _fan_loss_in_air() -> void:
 	_inputs()
 
 
+## The left fan's look (chassis-rules.md, Wasp fan damage: blades stopped, guard bent): destroyed = the bent guard mesh
+## and the rotor jammed at its fixed angle and knock; whole = the ring's own mesh and a spinning rotor. The right fan is
+## whole either way. Derived from the fan components (PlayerTarget.sync_fans), which puppets mirror.
+func _dead_fan_look(dead: bool) -> void:
+	var model := MechSpawn.rig_of(w).model
+	var ring_l := model.find_child("fan_l", true, false).get_node("Ring") as MeshInstance3D
+	var ring_r := model.find_child("fan_r", true, false).get_node("Ring") as MeshInstance3D
+	var rotor_l := model.find_child("rotor_l", true, false) as Node3D
+	var want := WaspMeshes.mesh("wasp_fan_ring_bent" if dead else "wasp_fan_ring")
+	eq(model.fan_broken(-1), dead, "left fan shows %s" % ("destroyed" if dead else "whole"))
+	check(ring_l.mesh == want, "left guard: %s mesh" % ("the bent" if dead else "the ring's own"))
+	check(ring_r.mesh == WaspMeshes.mesh("wasp_fan_ring") and not model.fan_broken(1), "right guard untouched")
+	if dead:
+		var jam := WaspMeshes.FAN_JAM
+		var r0 := rotor_l.rotation
+		check(r0.is_equal_approx(Vector3(jam.y, -jam.x, 0.0)), "left rotor jammed off its axis (%s)" % str(r0))
+		model.set_fan_spin(5.0)
+		model.step_fans(0.1)
+		model.pose()
+		check(rotor_l.rotation.is_equal_approx(r0), "a jammed rotor does not turn even with spin")
+		model.set_fan_spin(0.0)
+	else:
+		check(is_zero_approx(rotor_l.rotation.x), "left rotor back on its axis")
+
+
 func _revive_lifts_off() -> void:
 	check(pt.disabled, "(still downed)")
 	pt.revive("medic")
 	check(not pt.disabled, "revived")
 	eq(w.working_fans(), 2, "the dead fan is rebuilt (%.0f HP)" % float(pt.hp["leg_l"]))
+	_dead_fan_look(false)
 	check(w.can_fly() and w.grounded(), "it can fly, still on its legs")
 	_inputs(Vector2.ZERO, 1.0)
 	await _run(1.5)
@@ -318,6 +345,13 @@ func _mission() -> void:
 		eq(labels, ["L STUB", "R STUB", "CHIN"], "HUD: the Wasp's row labels")
 		if m.grounded():
 			eq(hud.mech_state(), "LANDED", "HUD: LANDED while on its legs")
+		var demo := MechHud.new()
+		demo.demo = true
+		demo.demo_chassis = "wasp"
+		eq(demo.mech_state(), "HOVER", "HUD demo: a Wasp shows HOVER, not THRUST")
+		demo.demo_chassis = "strider"
+		eq(demo.mech_state(), "THRUST", "HUD demo: a walker still shows THRUST")
+		demo.free()
 	eq(td.cam.framed_chassis, "wasp", "the chase camera uses the Wasp framing")
 	near(td.cam.pitch_min, float(ChaseCamera.CHASSIS_FRAMING["wasp"]["pitch_min"]), 1e-6, "the Wasp may look further down")
 	check(td.cam.pitch_min <= -1.0 and td.cam.height < 9.5 and td.cam.distance < 16.0, "closer and lower than the Strider's boom")
@@ -331,11 +365,17 @@ func _mission() -> void:
 		await get_tree().physics_frame
 		if m.headroom() < 1.0:
 			break
+	if hud != null and not m.grounded():
+		eq(hud.mech_state(), "CLIMB", "HUD: CLIMB while climbing")
 	m.climb_input = 0.0
 	await frames(90)
+	if hud != null:
+		eq(hud.mech_state(), "HOVER", "HUD: HOVER while flying with no climb input")
 	print("  mission climb: altitude %.1f headroom %.2f (room %.1f) deck %d" % [m.altitude(), m.headroom(), room0, td.stack.deck_at(m.global_position)])
 	check(not m.grounded() and m.altitude() > 5.0, "mission: it climbed (%.1f m)" % m.altitude())
-	check(m.headroom() < 3.0, "mission: up under the slab (headroom %.2f)" % m.headroom())
+	# W1.2: released under the slab, the hold keeps the chase camera's room (cam_room above the feet) under it.
+	var cam_head := m.cam_room - m.body_top()
+	check(absf(m.headroom() - cam_head) < 0.8, "mission: holds under the slab with the camera's room (headroom %.2f, want %.2f)" % [m.headroom(), cam_head])
 	check(absf(m.altitude() + m.headroom() - room0) < 2.5 or td.stack.deck_at(m.global_position) != deck,
 		"mission: altitude + headroom stays the deck's clear height (%.1f vs %.1f)" % [m.altitude() + m.headroom(), room0])
 	# Fan loss: it drops onto the deck and stays down; revive; lift off.
@@ -351,6 +391,7 @@ func _mission() -> void:
 	eq(td.stack.deck_at(m.global_position), deck_now, "mission: on the same deck")
 	if hud != null:
 		check(hud.components().get("leg_r", 1.0) <= 0.0, "HUD: the right fan reads destroyed")
+		eq(hud.mech_state(), "", "HUD: no state line while downed (not LANDED), as on a walker")
 	tgt.revive("medic")
 	check(not tgt.disabled and m.can_fly(), "mission: revived, it can fly")
 	m.climb_input = 1.0

@@ -5,7 +5,8 @@ extends TestCase
 ## touch is grouped by kind (the district's shapes carry meta "col_kind"; mission pieces by their body), and at every
 ## exposed vertical corner of it a real mech (StuckProbe: MechSpawn's MechController, both capsules, stepped by hand) walks
 ## in from beside, from the diagonal and off the top, rests, and is driven 4 ways along the corner's faces. A start that
-## ends free in fewer than 2 ways is PINNED. Kinds fixed by the survey must show none; kinds whose code another session
+## ends free in fewer than 2 ways, with no way out 1.5 m long and no way back, is PINNED (StuckProbe; free in fewer than 2
+## but with a way out: a nook, printed). Starts need room for the whole collider (capsule + shell, _probe). Kinds fixed by the survey must show none; kinds whose code another session
 ## owns are in KNOWN with their owner (counted and printed, not failed).
 ## Regression run: SEEDS, at most CAP corners per kind and deck. Full survey (the doc's numbers): environment
 ## BABAMECH_SURVEY=1 runs SEEDS_FULL with CAP_FULL, and writes test_logs/collision_survey.json.
@@ -41,6 +42,7 @@ const DISTRICT_GAPS := 20    ## stand-alone district seeds likewise
 const MOUTH_CAP := 12        ## closed gaps probed per deck (strided)
 const LEDGE := 1.7          ## m: a top at most this far over the shape's foot is a ledge a mech can walk onto
 const MIN_RISE := 0.35      ## m: a corner lower than this over the mech's floor is stepped over
+const BACK_OFF := 4.0       ## m: how far a start backs off where the mech's shell does not fit (_corner)
 
 var full := OS.get_environment("BABAMECH_SURVEY") == "1"
 var stats := {}              ## kind -> {corners, probed, pinned, examples: []}
@@ -62,6 +64,8 @@ func setup() -> void:
 			continue
 		print("[survey] %-18s corners %5d  probed %5d  pinned %4d  cornered %4d  %s" % [kind, st["corners"], st["probed"], st["pinned"], st["cornered"],
 				str((st["examples"] as Array).slice(0, 3))])
+		if not (st["nooks"] as Array).is_empty():
+			print("[survey]   nooks (cornered, one way out) %s" % str((st["nooks"] as Array).slice(0, 3)))
 	for k: String in extents:
 		print("[survey] extents %s: %s" % [k, str(extents[k])])
 	if full:
@@ -188,6 +192,15 @@ func _tram_car(stack: CityStack) -> StaticBody3D:
 	return null
 
 
+## The survey's probe: a start needs room for the whole collider (StuckProbe.whole_body: capsule + shell). Jolt + tight
+## (2026-11-30): with the capsule alone, starts under arcade galleries, ramp soffits and low roofs put the shell inside the
+## overhead and Jolt pushed the mech into the floor (solid_column, h -1.56).
+func _probe(m: MechController, rk: RingFrame) -> StuckProbe:
+	var pr := StuckProbe.new(m, rk)
+	pr.whole_body = true
+	return pr
+
+
 func _stat(kind: String) -> Dictionary:
 	if not stats.has(kind):
 		stats[kind] = {"corners": 0, "probed": 0, "pinned": 0, "cornered": 0, "fell": 0, "examples": [], "nooks": []}
@@ -239,7 +252,7 @@ func _exposed(d: Node3D, rk: RingFrame, c: Dictionary) -> bool:
 
 func _corner(seed_: int, stack: CityStack, m: MechController, chassis: String, k: int, kind: String, c: Dictionary) -> void:
 	var rk := stack.deck_ring(k)
-	var pr := StuckProbe.new(m, rk)
+	var pr := _probe(m, rk)
 	var r := pr.radius()
 	var at: Vector2 = c["at"]
 	var u: Vector2 = c["u"]
@@ -256,7 +269,17 @@ func _corner(seed_: int, stack: CityStack, m: MechController, chassis: String, k
 		# (TOP_OWNER); off a low top (a ledge a mech walks onto): "<kind>_ledge", checked like the rest.
 		var st := _stat(kind if not sd[2] else (kind + ("_top" if top - bot > LEDGE else "_ledge")))
 		var sp: Vector2 = sd[0]
-		var p := pr.stand(sp.x, sp.y, from_h)
+		# The starts are spaced for the walking capsule; the shell (StuckProbe.fits) reaches further (Strider 3.84 m a side,
+		# 4.72 m ahead): where it does not fit, the start backs off away from the target, up to BACK_OFF m.
+		var away := (sp - (sd[1] as Vector2)).normalized()
+		var p := Vector3.INF
+		var back := 0.0
+		while back <= BACK_OFF:
+			p = pr.stand(sp.x + away.x * back, sp.y + away.y * back, from_h)
+			if p != Vector3.INF:
+				sp += away * back
+				break
+			back += 1.0
 		if p == Vector3.INF:
 			continue
 		var h0 := rk.world_to_arc(p).z
@@ -296,7 +319,7 @@ func _lift_inside(seed_: int, stack: CityStack, m: MechController, chassis: Stri
 	var d := lift.get_parent() as CityDistrict
 	var k := stack.decks.find(d)
 	var rk := stack.deck_ring(k)
-	var pr := StuckProbe.new(m, rk)
+	var pr := _probe(m, rk)
 	var ways := [lift.arc_x, -lift.arc_x, lift.arc_in, -lift.arc_in]
 	var mid := lift.arc(0.0, lift.car_back * 0.5)
 	var ch := lift.car_half
@@ -370,7 +393,7 @@ func _plan_gaps() -> void:
 func _mouths(seed_: int, stack: CityStack, m: MechController, k: int) -> void:
 	var d: CityDistrict = stack.decks[k]
 	var rk := stack.deck_ring(k)
-	var pr := StuckProbe.new(m, rk)
+	var pr := _probe(m, rk)
 	var r := pr.radius()
 	var list := []
 	for g: Dictionary in d.plan.building_gaps(CityPlan.GAP_LO):

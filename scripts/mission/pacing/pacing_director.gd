@@ -28,6 +28,12 @@ extends RefCounted
 ##     "source_route": {source id: walk-route metres from the standing crew's centre on its deck} (-1: none found)
 ##     "busy_sources": {source id: true} doors whose bay / car has a crew mech inside (MissionBays.busy_sources): no
 ##                     release picks them and a follow-up load from one waits (a group is never staged onto a pilot)
+##     "source_wait":  {source id: {why: door_open | bay_occupied | arriving, free_in: s}} sources that cannot take a new
+##                     group now (MissionFlow.source_waits, W1.8): a bay whose door is not fully shut (door_open) or that
+##                     holds enemy units (bay_occupied), a ramp / shaft / car-less lift whose last group is still due or
+##                     arriving through it (arriving). No release picks them; a follow-up load from one waits until it is
+##                     free, or goes to another free source that gets its units there sooner (FOLLOW_SPEED). An order
+##                     marks its source busy for the rest of the tick (two groups never share a source's slot).
 ##   orders = [{"wave", "deck", "source", "open_at", "max_units", "reason": build | cap | objective | scout | patrol}]
 ##            open_at = t + TELEGRAPH[kind] (>= MIN_LEAD): for a gate the moment its leaves start to move (siren); the
 ##            units are staged in the bay at the order and roll out once the door is passable (MissionFlow).
@@ -129,6 +135,11 @@ const HOLD_PATROLS := 3
 const CALL_EVERY := 30.0        ## one call-release per deck per this
 const GRACE := 10.0             ## a released group the spawner never reports counts beaten this long after open_at
 const FOLLOW_GAP := 8.0         ## a follow-up order waits this long after the previous load's door opened (bay cleared)
+## m/s a group is taken to cover its route: a follow-up whose source cannot take it yet (source_wait) goes to another free
+## source when wait + telegraph + route / FOLLOW_SPEED there is less than at its own source (W1.8).
+const FOLLOW_SPEED := 6.0
+## s a source with units still inside / arriving is expected to stay unavailable when MissionFlow cannot tell (free_in < 0).
+const WAIT_UNKNOWN := 15.0
 const MIN_SOURCE_DIST := 60.0   ## a source at least this far from every standing mech on the deck (if any is)
 const MAX_SOURCE_DIST := 300.0  ## sources within this of the target point are preferred over farther ones
 
@@ -170,6 +181,7 @@ var _engaging: Array[int] = []       ## last facts.engaging (per deck)
 var _exit_on := false                ## last facts.objectives "exit" >= 0: the exit door is open (the hold's beats go on)
 var _route: Dictionary = {}          ## last facts.source_route: {source id: route metres from its deck's crew centre}
 var _busy: Dictionary = {}           ## last facts.busy_sources: {source id: true} a crew mech stands in its bay / car
+var _wait: Dictionary = {}           ## last facts.source_wait (+ sources ordered from this tick): {source id: {why, free_in}}
 var _objs: Dictionary = {}           ## last facts.objectives "objs"
 var _last_src: Array[String] = []    ## per deck: source of the last quick release (3+ pilots: the next comes from another)
 var _sites: Dictionary = {}          ## objective id -> Vector2 (set_site)
@@ -180,6 +192,31 @@ var _left: Array[int] = []           ## client: the host's waves_left per deck
 var _mirror := false
 var _pace: Dictionary = {}           ## client: the host's "pace"
 var _intensity: Dictionary = {}      ## "<peer>" -> int: the host's values (host: refreshed each tick)
+## Host: explain holds (W1.4, the round's notes): when a deck / group wants an order but none goes out, a "hold" event
+## (take_events) names the branch that blocked it (HOLD REASONS below), once per change of reason or counts; the cap's
+## hunt event carries why no group went. Reads only: it never changes a decision (MissionFlow.notes_on drives it).
+var explain := true
+var _hold_key: Dictionary = {}       ## host: hold dedupe key ("<deck>" | "f:<group>" | "o:<group>" | "b:<obj>" | "s:<drone>") -> last line's signature
+var _engaging_t: Array[float] = []   ## host: per deck, t enemies last engaged the crew there (facts.engaging > 0)
+## HOLD REASONS (explain). Per deck, one per tick, from the order code's branch:
+##   rest | peak | fade   the deck is not in build and the quiet cap is not due (build releases only in build)
+##   waiting_contact      quiet is over the cap's order threshold but the cap already fired this quiet stretch: it waits
+##                        for contact (a new stretch) or a whole QUIET_CAP more
+##   defend_clock         build, but a small crew's defend deck (DEFEND_BUILD_MIN_CREW): the defend's clock is the pressure
+##   engage_ceiling       build, but the crew's deck already has engage_target() enemies engaging it
+##   build_gap            build, but the previous build group is neither beaten nor BUILD_GAP / CREW_SCALE old
+##   no_free_group        build, but no free (or borrowable) reserve group is left on the deck
+##   no_cap_room          the group's half rule fails under a cap (deck / section, in play / alive), or room is 0
+##   source_busy          no source left: every one the group could use has a crew mech in its bay / car
+##   door_open            no source left: the free ones' doors are not fully shut yet (source_wait, W1.8)
+##   bay_occupied         no source left: ... a bay / car still holds enemy units
+##   arriving             no source left: ... a ramp / shaft / car-less lift still has a group coming through it
+##   no_source            no source left for another reason (none on the deck, or the hold's second source)
+## The cap's hunt (no group went): no_patrol_left (no free group fits and the patrol allowance is spent), or the patrol's
+## no_cap_room / source_busy / door_open / bay_occupied / arriving / no_source. Per group: a follow-up load (source_busy,
+## door_open, bay_occupied, arriving: its source cannot take it and no other free source is quicker; no_cap_room), a due
+## objective group (no_cap_room, source_busy, ..., no_source), a scout call held for room (same), the hold's beat clock
+## (engage_ceiling, due_backlog: an earlier beat's group is still due).
 
 
 func net_fields() -> Dictionary:
@@ -194,8 +231,10 @@ func net_fields() -> Dictionary:
 		"_after_rest": Net.PRIVATE, "_patrols": Net.PRIVATE, "_patrol_n": Net.PRIVATE, "_eng_t": Net.PRIVATE,
 		"_int": Net.PRIVATE, "_dest": Net.PRIVATE, "_dis": Net.PRIVATE, "_calls": Net.PRIVATE, "_scout_t": Net.PRIVATE,
 		"_obj_st": Net.PRIVATE, "_flag_half": Net.PRIVATE, "_obj_t": Net.PRIVATE, "_events": Net.PRIVATE,
-		"_route": Net.PRIVATE, "_busy": Net.PRIVATE, "_last_src": Net.PRIVATE, "_objs": Net.PRIVATE, "_scout_rel": Net.PRIVATE,
+		"_route": Net.PRIVATE, "_busy": Net.PRIVATE, "_wait": Net.PRIVATE, "_last_src": Net.PRIVATE, "_objs": Net.PRIVATE, "_scout_rel": Net.PRIVATE,
 		"_hold_pat": Net.PRIVATE, "_engaging": Net.PRIVATE, "_exit_on": Net.PRIVATE,
+		"_hold_key": Net.PRIVATE, "_engaging_t": Net.PRIVATE,   # host log bookkeeping (explain), never decides anything
+		"explain": Net.LOCAL,        # this machine's logging switch
 		# what state() broadcasts: the host writes, clients apply_state()
 		"_released": Net.OWNER, "_total": Net.OWNER, "_next": Net.OWNER, "_left": Net.OWNER, "_pace": Net.OWNER,
 		"_intensity": Net.OWNER,
@@ -252,6 +291,7 @@ static func make(p: MissionPlan, overrides: Dictionary = {}, crew: int = 1) -> P
 		d._last_src.append("")
 		d._scout_rel.append(0)
 		d._hold_pat.append(0)
+		d._engaging_t.append(-INF)
 		d._released.append(0)
 		d._total.append(0)
 	for pl: Dictionary in p.pools:
@@ -462,11 +502,15 @@ func tick(t: float, facts: Dictionary) -> Array:
 	var active := _per_deck(facts.get("active", facts.get("alive", [])))
 	var engaging := _per_deck(facts.get("engaging", []))
 	_engaging = engaging
+	for k in mini(n, _engaging_t.size()):
+		if engaging[k] > 0:
+			_engaging_t[k] = t
 	_wave_alive = facts.get("wave_alive", {}) if facts.get("wave_alive", {}) is Dictionary else {}
 	_pending = facts.get("wave_pending", {}) if facts.get("wave_pending", {}) is Dictionary else {}
 	_size = facts.get("wave_size", {}) if facts.get("wave_size", {}) is Dictionary else {}
 	_route = facts.get("source_route", {}) if facts.get("source_route", {}) is Dictionary else {}
 	_busy = facts.get("busy_sources", {}) if facts.get("busy_sources", {}) is Dictionary else {}
+	_wait = (facts.get("source_wait", {}) as Dictionary).duplicate() if facts.get("source_wait", {}) is Dictionary else {}
 	var objs: Dictionary = {}
 	var ob: Variant = facts.get("objectives", {})
 	if ob is Dictionary and (ob as Dictionary).get("objs", null) is Dictionary:
@@ -541,15 +585,28 @@ func tick(t: float, facts: Dictionary) -> Array:
 			continue
 		if t < float(g["open_at"]) + float(options["follow_gap"]):
 			continue
-		if _busy.has(g["source"]):
-			continue   # a crew mech stands in that bay / car: the load waits (never staged onto a pilot)
 		var k := int(g["deck"])
 		var r := _room(k, room)
 		if r <= 0:
+			if explain:
+				_hold_note("f:" + str(g["id"]), g, "no_cap_room", "follow %s @%s pending %d" % [g["id"], g["source"],
+						_pending_of(g)], room)
 			continue
+		# W1.8: never into a bay that is not shut / still holds units, nor onto a pilot (busy), nor on top of a group still
+		# arriving: wait for the source, or take another free one that is quicker.
+		var fs := _follow_source(g, pts.get(k, []))
+		if str(fs[0]) == "":
+			if explain:
+				_hold_note("f:" + str(g["id"]), g, str(fs[1]), "follow %s @%s pending %d" % [g["id"], g["source"],
+						_pending_of(g)], room)
+			continue
+		if str(fs[0]) != str(g["source"]):
+			_events.append({"tag": "follow", "wave": g["id"], "deck": k, "from": g["source"], "to": fs[0], "why": fs[1]})
+			g["source"] = fs[0]
 		var mu := mini(r, _pending_of(g))
 		orders.append(_order(g, t, mu, str(g["reason"]), true))
 		inflight[k] += mu
+		_hold_key.erase("f:" + str(g["id"]))
 	# Objectives.
 	for o: Dictionary in plan.objectives:
 		_objective_step(o, objs, t, room, pts, orders)
@@ -581,10 +638,14 @@ func tick(t: float, facts: Dictionary) -> Array:
 		var target := Vector2(float(c["x"]), float(c["s"]))
 		var o := _try_release(g, t, room, {}, pts.get(k, []), target, why)
 		if o.is_empty():
+			var block := _release_block(g, k, room) if explain else ""
 			if g["kind"] == "patrol":
 				_unmake_patrol(g)
+			if explain:
+				_hold_note("s:" + sid, g, block, "scout %s" % sid, room)
 			keep.append(c)   # no room: try again next tick (the limits are only spent on a real release)
 			continue
+		_hold_key.erase("s:" + sid)
 		_scout_t[sid] = t
 		_call_t[k] = t
 		_scout_rel[k] += 1
@@ -592,6 +653,7 @@ func tick(t: float, facts: Dictionary) -> Array:
 		_set_state(k, "build", t, "scout")
 	_calls = keep
 	# Per deck: state machine, quiet cap, build releases.
+	var held := {}   # explain: deck -> its hold event this tick (written by _explain_decks only if nothing went out)
 	for k in n:
 		if not pts.has(k):
 			_quiet[k] = -1.0
@@ -639,19 +701,27 @@ func tick(t: float, facts: Dictionary) -> Array:
 		var centre := _crew_centre(pts[k])
 		var src := _pick_source_at(k, centre, {}, pts[k], true, "", true)
 		var lead := lead_for(src, centre)
+		var thr := float(options["quiet_cap"]) - lead
+		var cap_free := _cap_t[k] < last_eng or t - _cap_t[k] >= float(options["quiet_cap"])
+		# s until the cap may fire (explain): the threshold, or (fired this stretch) a whole cap after its last release.
+		var cap_in := thr - q if q < thr else (0.0 if cap_free else float(options["quiet_cap"]) - (t - _cap_t[k]))
 		# Once per quiet stretch (no cap release since the last engagement), again only if a whole cap passed without contact.
-		if q >= float(options["quiet_cap"]) - lead \
-				and (_cap_t[k] < last_eng or t - _cap_t[k] >= float(options["quiet_cap"])):
+		if q >= thr and cap_free:
 			var g := _next_free(k, false)
 			var why := "cap"
+			var hunt_why := ""
 			if not g.is_empty() and not _fits(g, k, room):
 				g = {}
 			if g.is_empty():
 				g = _new_patrol(k)
 				why = "patrol"
+				if g.is_empty():
+					hunt_why = "no_patrol_left"
 			if not g.is_empty():
 				var o := _try_release(g, t, room, {}, pts[k], Vector2.INF, why)
 				if o.is_empty():
+					if explain:
+						hunt_why = _release_block(g, k, room)
 					if g["kind"] == "patrol":
 						_unmake_patrol(g)
 				else:
@@ -661,27 +731,45 @@ func tick(t: float, facts: Dictionary) -> Array:
 					continue
 			# No group can make contact in time (none left, no room, no source): the nearest garrison hunts instead
 			# (MissionFlow: EnemySquad hunt call); it counts as the cap's release.
-			_events.append({"tag": "hunt", "deck": k, "units": int(options["hunt_units"]), "x": centre.x, "s": centre.y})
+			var hev := {"tag": "hunt", "deck": k, "units": int(options["hunt_units"]), "x": centre.x, "s": centre.y}
+			if explain:
+				hev.merge(_hold_facts(k, hunt_why, room, cap_in), false)
+				_hold_key.erase(str(k))
+			_events.append(hev)
 			_cap_t[k] = t
 			_set_state(k, "build", t, "hunt")
 			continue
 		# Build: the next free group while the crew is under-engaged and the previous group is beaten or old.
 		if _state[k] != "build":
+			if explain:
+				held[k] = _hold_facts(k, "waiting_contact" if q >= thr else _state[k], room, cap_in)
 			continue
 		if crew_n < DEFEND_BUILD_MIN_CREW and (defend or _defend_ahead(objs, k)):
+			if explain:
+				held[k] = _hold_facts(k, "defend_clock", room, cap_in)
 			continue   # a small crew's defend deck: the defend's own clock is the pressure
 		if engaging[k] >= engage_target():
+			if explain:
+				held[k] = _hold_facts(k, "engage_ceiling", room, cap_in)
 			continue
 		if _last[k] >= 0:
 			var pg: Dictionary = _groups[_last[k]]
 			if not _is_beaten(pg) and t < float(pg["open_at"]) + float(options["build_gap"]) / crew_scale():
+				if explain:
+					held[k] = _hold_facts(k, "build_gap", room, cap_in)
 				continue
 		var nxt := _next_free(k, _after_rest[k])
 		if nxt.is_empty():
+			if explain:
+				held[k] = _hold_facts(k, "no_free_group", room, cap_in)
 			continue
 		var bo := _try_release(nxt, t, room, {}, pts[k], Vector2.INF, "build")
 		if not bo.is_empty():
 			orders.append(bo)
+		elif explain:
+			held[k] = _hold_facts(k, _release_block(nxt, k, room), room, cap_in)
+	if explain:
+		_explain_decks(held, orders)
 	_summarise()
 	return orders
 
@@ -748,8 +836,9 @@ func _objective_step(o: Dictionary, objs: Dictionary, t: float, room: Dictionary
 			"hold":
 				# A beat: up to HOLD_BEAT groups, the second from another source; the clock waits at the engage ceiling
 				# and while an earlier beat's group is still due (held by the caps: no backlog released in a burst).
-				if t - float(_obj_t.get(id, t)) >= float(options["hold_every"]) \
-						and (k >= _engaging.size() or _engaging[k] < engage_target()) and not _due_on(k):
+				var beat_due := t - float(_obj_t.get(id, t)) >= float(options["hold_every"])
+				var calm := k >= _engaging.size() or _engaging[k] < engage_target()
+				if beat_due and calm and not _due_on(k):
 					for i in HOLD_BEAT:
 						var g := _hold_group(k)
 						if g.is_empty():
@@ -757,6 +846,10 @@ func _objective_step(o: Dictionary, objs: Dictionary, t: float, room: Dictionary
 						g["status"] = "due"
 						g["second"] = i > 0
 					_obj_t[id] = t
+					_hold_key.erase("b:" + id)
+				elif beat_due and explain:
+					_hold_note("b:" + id, {"deck": k}, "engage_ceiling" if not calm else "due_backlog", "hold beat %s" % id,
+							room)
 	# Order every due group of this objective (flag groups: also once the flag finished: once due, delivered).
 	var first_src := ""
 	for g: Dictionary in _groups:
@@ -778,6 +871,125 @@ func _objective_step(o: Dictionary, objs: Dictionary, t: float, room: Dictionary
 			first_src = str(oo["source"])
 			if ty == "hold":
 				_obj_t[id] = t   # the next beat counts from the last hold order that went out (held ones included)
+			_hold_key.erase("o:" + str(g["id"]))
+		elif explain:
+			_hold_note("o:" + str(g["id"]), g, _release_block(g, k, room), "objective %s %s" % [id, g["id"]], room)
+
+
+## Free reserve groups left on deck k: what _next_free could still hand out (queued free groups and borrowable bonus-flag
+## groups). A read (explain, tests).
+func free_groups(k: int) -> int:
+	var n := 0
+	for g: Dictionary in _groups:
+		if int(g["deck"]) == k and g["kind"] == "reserve" and g["status"] == "queued" and (g["for"] == "" or _borrowable(g)):
+			n += 1
+	return n
+
+
+# --- Holds (explain: reads only, they never change a decision) -------------------------------------------------
+
+## Why _try_release(g) gave nothing: the half rule under a cap, else no source (a busy one, or none).
+func _release_block(g: Dictionary, k: int, room: Dictionary) -> String:
+	if not _fits(g, k, room):
+		return "no_cap_room"
+	var why := ""
+	for s: Dictionary in plan.deck_sources(k):
+		var u := unavailable(str(s["id"]))
+		if u == "source_busy":
+			return u
+		if why == "":
+			why = u
+	return why if why != "" else "no_source"
+
+
+## Why source `id` cannot take a new group now: source_busy (a crew mech in its bay / car), door_open / bay_occupied /
+## arriving (source_wait, W1.8), "" when it can.
+func unavailable(id: String) -> String:
+	if _busy.has(id):
+		return "source_busy"
+	var w: Variant = _wait.get(id)
+	if w is Dictionary:
+		return str((w as Dictionary).get("why", "door_open"))
+	return ""
+
+
+## s until source `id` can take a group (0 when free; WAIT_UNKNOWN when not known).
+func _wait_in(id: String) -> float:
+	if _busy.has(id):
+		return WAIT_UNKNOWN
+	var w: Variant = _wait.get(id)
+	if not (w is Dictionary):
+		return 0.0
+	var f := float((w as Dictionary).get("free_in", -1.0))
+	return f if f >= 0.0 else WAIT_UNKNOWN
+
+
+## W1.8: where follow-up load `g` goes now: [source, ""] (its own when free, else another free source whose units reach
+## the crew sooner: wait + telegraph + route / FOLLOW_SPEED; a quick-response group only to a quick source), or ["", why]
+## to wait (why: its own source's unavailable() reason). `mine`: the standing crew on its deck.
+func _follow_source(g: Dictionary, mine: Array) -> Array:
+	var src := str(g["source"])
+	var why := unavailable(src)
+	if why == "":
+		return [src, ""]
+	var k := int(g["deck"])
+	var route := not mine.is_empty()
+	var at := _crew_centre(mine) if route else _source_pos(src)
+	var quick := str(g["reason"]) != "objective"
+	var alt := _pick_source_at(k, at, {src: true}, mine, quick, "", route)
+	if alt == "":
+		return ["", why]
+	var d_alt := _dist(alt, at, route)
+	if quick and not is_quick(alt, d_alt):
+		return ["", why]
+	var tg: Dictionary = options["telegraph"]
+	var t_src := float(tg.get(str(plan.source(src).get("kind", "gate")), MIN_LEAD))
+	var t_alt := float(tg.get(str(plan.source(alt).get("kind", "gate")), MIN_LEAD))
+	var eta_src := _wait_in(src) + t_src + _dist(src, at, route) / FOLLOW_SPEED
+	var eta_alt := t_alt + d_alt / FOLLOW_SPEED
+	return [alt, why] if eta_alt < eta_src else ["", why]
+
+
+## A hold event for deck k: its state and the numbers that explain it. `cap_in`: s until the quiet cap may fire (-1 unknown).
+func _hold_facts(k: int, reason: String, room: Dictionary, cap_in: float = -1.0) -> Dictionary:
+	var alive: Array[int] = room["alive"]
+	var active: Array[int] = room["active"]
+	var inflight: Array = room["inflight"]
+	var q := _quiet[k] if k < _quiet.size() else -1.0
+	var eng := _engaging_t[k] if k < _engaging_t.size() else -INF
+	return {"tag": "hold", "deck": k, "reason": reason, "state": _state[k] if _state[k] != "" else "-",
+			"quiet": snappedf(q, 0.1), "eng_ago": snappedf(_t - eng, 0.1) if eng > -INF else -1.0, "active": active[k],
+			"alive": alive[k], "flight": int(inflight[k]), "room": _room(k, room), "free": free_groups(k),
+			"patrols": _patrols[k], "cap_in": snappedf(cap_in, 0.1)}
+
+
+## Emit `ev` under dedupe `key` only when its reason or counts changed since the last line of that key.
+func _hold_emit(key: String, ev: Dictionary) -> void:
+	var sig := "%s|%s|%d|%d|%s" % [ev["reason"], str(ev.get("what", "")), int(ev["free"]), int(ev["patrols"]),
+			str(ev["room"]) if ev["reason"] == "no_cap_room" else ""]
+	if str(_hold_key.get(key, "")) == sig:
+		return
+	_hold_key[key] = sig
+	_events.append(ev)
+
+
+## A group-level hold (a follow-up load, a due objective group, a scout call, the hold's beat clock): `what` names it.
+func _hold_note(key: String, g: Dictionary, reason: String, what: String, room: Dictionary) -> void:
+	var ev := _hold_facts(int(g["deck"]), reason, room)
+	ev["what"] = what
+	_hold_emit(key, ev)
+
+
+## End of a tick: each deck that held and got no order writes its hold (deduped); a deck that got one starts afresh.
+func _explain_decks(held: Dictionary, orders: Array) -> void:
+	var ordered := {}
+	for o: Dictionary in orders:
+		ordered[int(o["deck"])] = true
+	for k: int in ordered:
+		_hold_key.erase(str(k))
+	for k: int in held:
+		if not ordered.has(k):
+			_hold_emit(str(k), held[k])
 
 
 ## A group of deck k is due but not released yet (the caps hold it).
@@ -880,6 +1092,8 @@ func _order(g: Dictionary, t: float, max_units: int, why: String, follow: bool =
 	var kind := str(plan.source(g["source"]).get("kind", "gate"))
 	var tg: Dictionary = options["telegraph"]
 	var open_at := t + maxf(float(tg.get(kind, MIN_LEAD)), MIN_LEAD)
+	# W1.8: the source is taken for the rest of this tick (the next facts show its door / arrival).
+	_wait[str(g["source"])] = {"why": "arriving" if kind == "ramp" or kind == "shaft" else "door_open", "free_in": -1.0}
 	g["open_at"] = open_at
 	g["max_units"] = max_units
 	g["reserve"] = max_units if follow else mini(max_units, _size_of(g))
@@ -1039,8 +1253,8 @@ func _pick_source_at(k: int, target: Vector2, skip: Dictionary, mine: Array, qui
 	var best_rank := 99
 	var best_d := INF
 	for s: Dictionary in plan.deck_sources(k):
-		if skip.has(s["id"]) or _busy.has(s["id"]):
-			continue   # busy: a crew mech stands in its bay / car (MissionBays rule 5): another source, or the group waits
+		if skip.has(s["id"]) or unavailable(str(s["id"])) != "":
+			continue   # busy (a crew mech in its bay / car: MissionBays rule 5) or not free (W1.8): another, or the group waits
 		var id := str(s["id"])
 		var at := Vector2(float(s["x"]), float(s["s"]))
 		var d := _dist(id, target, route)
@@ -1066,7 +1280,7 @@ func _pick_flag_source(k: int, at: Vector2, skip: Dictionary, mine: Array) -> St
 	var best := ""
 	var best_key := Vector3(INF, INF, INF)
 	for s: Dictionary in plan.deck_sources(k):
-		if skip.has(s["id"]) or _busy.has(s["id"]):
+		if skip.has(s["id"]) or unavailable(str(s["id"])) != "":
 			continue
 		var p := Vector2(float(s["x"]), float(s["s"]))
 		var near_crew := 0.0

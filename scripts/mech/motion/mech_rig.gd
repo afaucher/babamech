@@ -166,10 +166,14 @@ func _physics_process(delta: float) -> void:
 	if PerfProbe.on:   # bench instrumentation (tests/bench_bot_perf.gd), off in play
 		var t0 := Time.get_ticks_usec()
 		update_pose(delta)
+		if _body != null:
+			_body.pose_shell()   # as below (timed with the rig)
 		var bot := _body != null and str(_body.name).begins_with("Mech_bot")
 		PerfProbe.add("mech.rig.bot" if bot else "mech.rig.other", Time.get_ticks_usec() - t0)
 		return
 	update_pose(delta)
+	if _body != null:
+		_body.pose_shell()   # the shell boxes onto the pose just made (MechController)
 
 
 func update_pose(delta: float) -> void:

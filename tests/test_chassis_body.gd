@@ -367,9 +367,10 @@ func _sight() -> void:
 		s._setup_components({}, ch)
 		var offs := s.sight_offsets()
 		var centre: Vector3 = (s.hit_shapes[0] as Dictionary)["center"]
-		for k in 2:
+		eq(offs.size(), 3, "%s: head and both legs" % ch)
+		for k in 3:
 			var p: Vector3 = centre + (offs[k] as Vector3)
-			var want := "head" if k == 0 else "leg_r"
+			var want: String = ["head", "leg_r", "leg_l"][k]
 			var inside := false
 			for hs: Dictionary in s.hit_shapes:
 				if str(hs["component"]) == want and p.distance_to(hs["center"] as Vector3) < float(hs["radius"]):

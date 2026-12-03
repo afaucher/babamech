@@ -252,7 +252,7 @@ func _arcade_walk(seed_: int, k: int) -> void:
 			continue
 		arcades += 1
 		var dt: Dictionary = b["dt"]
-		check(float(dt["clear"]) >= CityPlan.BRIDGE_CLEAR, "arcade %d clear height %.2f" % [i, float(dt["clear"])])
+		check(float(dt["clear"]) >= CityPlan.ARCADE_CLEAR, "arcade %d clear height %.2f" % [i, float(dt["clear"])])
 		var g: Rect2 = dt["gallery"]
 		var f := int(dt["front"])
 		var axis := 0 if f < 2 else 1

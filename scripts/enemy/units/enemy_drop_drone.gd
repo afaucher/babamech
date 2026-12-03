@@ -49,7 +49,10 @@ const CLEAR_H := 5.5              ## m kept from a building's footprint (hull ha
 const CLEAR_V := 6.0              ## m kept above a roof (hull half-height 1.4 + rooftop solids + margin)
 const CLEAR_H_TIGHT := 4.5        ## second try: hull half-diagonal 4.3 + 0.2 (any heading clears)
 const WAYPOINT_R := 4.0
-const AIR_ORDER_LEAD := 1.0       ## s from the call to the door's open_at (its leaves start to move)
+const AIR_ORDER_LEAD := 1.0       ## s from the call to the door's open_at (its leaves start to move) for the way back in
+## s from the ship's creation in its recess to the door's open_at on the way OUT (W1.7: as a gate's telegraph, so its
+## "add" reaches every client, coast link included, before the leaves move; was AIR_ORDER_LEAD 1 s).
+const AIR_STAGE_LEAD := 2.0
 const AIR_ARRIVE_HOLD := 6.0      ## s the door stays fully open for the way out (extended while the hull is in it)
 const AIR_LEAVE_HOLD := 5.0       ## s it stays open for the way in (the ship is removed inside; then it closes)
 const AIR_DOOR_SPEED := 5.0       ## m/s through an opening (12 x 6 m round a 5.2 x 2.8 m hull: centred, level, slow)
@@ -125,6 +128,15 @@ func configure_drop(drop_pos: Vector3, drop_is_roof: bool, drop_half_span: float
 	_route_leg = 0
 	_air_in = {}
 	_air_out = {}
+
+
+## Host reads (MissionFlow's round notes, W1.4): the carried squad was put down; the drop point is a roof.
+func has_deployed() -> bool:
+	return _deployed
+
+
+func drops_on_roof() -> bool:
+	return _drop_is_roof
 
 
 ## Arrive through air door `door` (EnemySquad.pick_air_door): the caller placed it at door.hide; it waits there dormant.
@@ -443,7 +455,7 @@ func _plan_leg(leg: int, goal: Vector2) -> void:
 	# still keeps the hull itself out of geometry.
 	for clear: float in [CLEAR_H, CLEAR_H_TIGHT]:
 		for alt: float in alts:
-			var path := _route_over(from, goal, _obstacles(alt, clear))
+			var path := _route_over(from, goal, _obstacles(alt, clear), clear)
 			if not path.is_empty():
 				_route_alt = alt
 				_route = path
@@ -454,17 +466,20 @@ func _plan_leg(leg: int, goal: Vector2) -> void:
 
 
 ## Waypoints from a to b avoiding obs: straight if clear, else A* over the deck's street crossings (walk graph) with
-## clear links, string-pulled. [] when there is no way.
-func _route_over(a: Vector2, b: Vector2, obs_in: Array[Rect2]) -> Array[Vector2]:
+## clear links, string-pulled. [] when there is no way. `clear`: the margin obs_in was grown by (_obstacles).
+func _route_over(a: Vector2, b: Vector2, obs_in: Array[Rect2], clear: float = CLEAR_H_TIGHT) -> Array[Vector2]:
 	# A box holding either end (only its clearance margin can: the hull guard keeps the hull outside the geometry) is
 	# shrunk to its footprint + the hull's half-width, or left out if even that holds the end: else nothing could leave
-	# or reach that end (and leaving it out whole sent a replan from beside a column straight through it).
+	# or reach that end (and leaving it out whole sent a replan from beside a column straight through it). The shrink is
+	# the margin it was grown by less the hull's half-width (2026-11-29: it was always CLEAR_H_TIGHT's, so a box grown by
+	# CLEAR_H kept 1 m too much, held a drop point 5.7 m from a park column and was left out whole: seed 7 deck 0's ship
+	# flew straight at the column and the hull guard held it there for good).
 	var obs: Array[Rect2] = []
 	for r: Rect2 in obs_in:
 		if not r.has_point(a) and not r.has_point(b):
 			obs.append(r)
 			continue
-		var core := r.grow(-(CLEAR_H_TIGHT - HULL_SIZE.x * 0.5 - 0.1)) if r.size.x > 2.0 * CLEAR_H_TIGHT else r
+		var core := r.grow(-(clear - HULL_SIZE.x * 0.5 - 0.1)) if r.size.x > 2.0 * clear else r
 		if core.size.x > 0.0 and core.size.y > 0.0 and not core.has_point(a) and not core.has_point(b):
 			obs.append(core)
 	if _seg_clear(a, b, obs):
@@ -571,6 +586,10 @@ func _follow_route(spd: float, dt: float, space: PhysicsDirectSpaceState3D) -> b
 	var here := _arc2(pos)
 	if absf(h - _route_alt) > 0.8:
 		_step_fly_to(_arc_to_world_alt(here, _route_alt), spd * 0.6, dt, false, space)
+		if _world_pos().distance_to(pos) < 1e-4 and not _route.is_empty():
+			# Held in place (2026-11-29: a drop hover grazing a park column, the climb a hair into it every step): edge
+			# toward the first waypoint at this height, then climb (else the ship hung there for good).
+			_step_fly_to(_arc_to_world_alt(_route[0], h), spd * 0.6, dt, false, space)
 		return false
 	while not _route.is_empty() and here.distance_to(_route[0]) <= WAYPOINT_R:
 		_route.pop_front()

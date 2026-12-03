@@ -1,7 +1,7 @@
 extends TestCase
 ## R2.29 REACHABLE PLACEMENT (docs/design/mission-objectives.md "Placement: reachable"): every placed objective site
 ## (flag mast, defend relay), every zone (flag / defend zone round its site, the extraction hold zone), every supply depot
-## and every pickup (none exist yet) stands where the WIDEST mech (a disc of CityPlan.MECH_R_MAX) can walk to from the
+## and every pickup (none exist yet) stands where the WIDEST mech (a disc of CrewBody.widest_half_width) can walk to from the
 ## deck's arrival point (SiteFit.arrival: the entry gate on the entry deck, else the foot of the ramp landing there),
 ## by SiteFit.reach_mask (one flood per deck, cached on the plan). goal_r: the share of the zone the mech must get into
 ## (flag / defend: SiteFit.FIT_GOAL x radius, the fit rule's; hold: inside the zone 1 m in; depot: its stand spot within
@@ -53,7 +53,7 @@ func _seed(seed_n: int, decks: int) -> void:
 	for k in stack.decks.size():
 		var cp := (stack.decks[k] as CityDistrict).plan
 		var tm := Time.get_ticks_usec()
-		var rm := SiteFit.reach_mask(cp, SiteFit.arrival(cp), CityPlan.MECH_R_MAX)
+		var rm := SiteFit.reach_mask(cp, SiteFit.arrival(cp), CrewBody.widest_half_width())
 		_mask_ms.append(float(Time.get_ticks_usec() - tm) / 1000.0)
 		masks.append(rm)
 		_counts["decks"] += 1
@@ -86,7 +86,7 @@ func _seed(seed_n: int, decks: int) -> void:
 		_counts["depot"] += 1
 		var tier_key := "depot_tier%d" % int(ds.get("tier", 0))
 		_counts[tier_key] = int(_counts.get(tier_key, 0)) + 1
-		_expect(masks[k].has(sp, MissionDepots.CLAIM_RANGE - SiteFit.STAND_GAP), "%s depot %s stand %s" % [tag, id, str(sp)])
+		_expect(masks[k].has(sp, MissionDepots.CLAIM_RANGE - SiteFit.stand_gap()), "%s depot %s stand %s" % [tag, id, str(sp)])
 	stack.queue_free()
 	await frames(1)
 

@@ -59,7 +59,7 @@ extends Node
 ## on the wave path (mission.wave {wave: "door", source: MissionWorld.EXIT_ID, door: "open", open_at, hold}; every machine
 ## applies it in _door_order -> MissionWorld.open_source(id, open_at, hold, open_at); a client that missed it applies the
 ## same from the state's "exit"). Nothing else ever opens the exit door (no plan source names it). Crew facts then carry
-## `exit`: the mech is inside the exit bay (bay_contains inside, at least its capsule radius past the door plane:
+## `exit`: the mech is inside the exit bay (bay_contains inside, its whole collider box behind the door plane:
 ## _in_exit), and the rules win once every standing pilot is in. No exit door on the deck (exit_door().ok false): the
 ## rules' walk_out is off and the hold's completion wins (warned).
 ## THE ENTRY DOOR (crew missions): at setup every machine shuts it (shut_source at ENTRY_SHUT_AT, a constant: the same
@@ -137,7 +137,7 @@ var evaluations := 0              ## evaluate() calls (tests)
 var plan: MissionPlan
 var director: PacingDirector
 var pacing: PacingFacts           ## host: the fight as the director sees it (engaged, in play, kills, pilot structure)
-var _rollouts: Array = []         ## host: staged gate groups waiting for their door [{wave, source, open_at}]
+var _rollouts: Array = []         ## host: staged groups waiting for their door / open_at [{wave, source, open_at, connector}]
 ## Host: nobody is shut in a bay (MissionBays: hold while occupied, push out, withdraw; playtest R2.4).
 var bays: MissionBays
 var _holds := 0                   ## host: hold orders sent (their wave key)
@@ -157,6 +157,7 @@ var _pending: Dictionary = {}     ## host: wave id -> units still to spawn (the 
 var _wave_total: Dictionary = {}  ## host: wave id -> units of it seen so far
 var _seen: Dictionary = {}        ## host: enemy instance id -> true (counted in _wave_total)
 var _wave_size: Dictionary = {}   ## host: wave id -> units the spawner will make (EnemySpawner.plan_wave dry run)
+var _src_units: Dictionary = {}   ## host: source id -> [EnemyBase] its last load (source_waits: arriving through a connector)
 var _wave_size_by: Dictionary = {}   ## host: crew scale -> {wave id: units} (plan_wave dry runs at that scale, cached)
 ## The crew scale (see CREW SCALE): the host decides, every machine applies its changes at their `at`.
 var _scale := 1                   ## in force here (crew_scale())
@@ -184,6 +185,15 @@ var _entry_shut := false          ## host: the entry door was ordered shut (afte
 var _entry_clear_t := 0.0         ## host: s the entry bay and doorway have been free of crew mechs
 var _entry_opened := false        ## every machine: the release's entry door opening was applied
 var _ally_said: Dictionary = {}   ## every machine: the ally lines already shown (MissionRules.ally_due)
+## THE ROUND'S NOTES (W1.4; host / solo only, Session.mission.note: the telemetry sidecar, stamped with the shared clock):
+## why the director holds ("director hold dK: <reason> ..."; PacingDirector HOLD REASONS), every cap hunt with the count it
+## sent ("director hunt dK: sent N (garrison) why ..."), scout calls it refused ("director scout dK: <code> <drone>"), one
+## line per spawned load ("spawn <wave> @<source>: N units follow:true|false door <state>, M inside, pending P, limit
+## load|room|bay|none ...") and each dropship's troops ("dropship <id> deck K deployed N (street|roof)", "dropship <id>
+## killed before drop (deck K)"). Reads only: notes_on false writes nothing and the director explains nothing, with the
+## same orders and spawns (tests/test_director_notes.gd).
+var notes_on := true
+var notes_sink := Callable()      ## tests: also gets every notes line (text)
 
 
 ## Authority (scripts/net/net.gd): the rules and the director declare the mission's progress themselves
@@ -200,6 +210,7 @@ func net_fields() -> Dictionary:
 		"asset_hp": Net.OWNER,         # the host decides (damage_asset), mission.state carries it
 		"opened": Net.LOCAL, "_clock": Net.PRIVATE, "_sent": Net.PRIVATE, "_spawns": Net.PRIVATE,
 		"_pending": Net.PRIVATE, "_wave_total": Net.PRIVATE, "_seen": Net.PRIVATE, "_wave_size": Net.PRIVATE, "_wave_size_by": Net.PRIVATE, "_present_left": Net.LOCAL,
+		"_src_units": Net.PRIVATE,     # host: the last load of each source (W1.8 source_waits)
 		"_scale": Net.OWNER, "scale_at": Net.OWNER,   # the host decides (launch params.scale, mission.scale, state "scale")
 		"_scale_due": Net.LOCAL, "_scale_last_at": Net.LOCAL,   # this machine's schedule of the host's changes
 		"scale_log": Net.LOCAL, "scale_dups": Net.LOCAL,
@@ -211,7 +222,8 @@ func net_fields() -> Dictionary:
 		"door_log": Net.LOCAL, # this machine's applied door orders (the orders themselves ride mission.wave)
 		"_exit_sent": Net.PRIVATE, "_entry_shut": Net.PRIVATE, "_entry_clear_t": Net.PRIVATE,   # host door bookkeeping
 		"_entry_opened": Net.LOCAL,   # this machine applied the release's opening (from the shared start_at)
-		"_ally_said": Net.LOCAL}      # this machine's HUD memory of the ally lines
+		"_ally_said": Net.LOCAL,      # this machine's HUD memory of the ally lines
+		"notes_on": Net.LOCAL, "notes_sink": Net.LOCAL}   # this machine's logging switch / test capture
 
 
 func _init() -> void:
@@ -282,6 +294,7 @@ func rebuild() -> void:
 	_asset_armed = {}
 	_wave_size = {}
 	_wave_size_by = {}
+	_src_units = {}
 	opened = []
 	_sent = {}
 	_spawns = []
@@ -306,6 +319,7 @@ func rebuild() -> void:
 		plan = pre if ready else MissionPlan.make(sec, test_plan)
 		rules = MissionRules.make(sec, {"plan": plan})
 		director = PacingDirector.make(plan, test_director, crew_scale())
+		director.explain = notes_on
 		# The stepped load set the world up over frames already (MissionScene.prebuilt_plan); otherwise in one call.
 		world = drive.stack.mission if ready else drive.stack.setup_mission(plan)
 		for o: Dictionary in plan.objectives:
@@ -374,6 +388,7 @@ func _physics_process(dt: float) -> void:
 	if plan != null:
 		_spawn_due()
 		_wire_air_doors()
+		_wire_notes()
 	_eval_left -= dt
 	if _eval_left > 0.0:
 		return
@@ -420,20 +435,33 @@ func _fact(peer: int, m: Node3D, downed: bool, redeploying: bool = false) -> Dic
 
 
 ## The walk-out's "inside" (R2.10): mech `m` is inside the exit bay (MissionWorld.bay_contains `inside`: behind the door
-## plane, within the bay's walls, under its roof) with its centre at least its capsule radius behind the door plane, so
-## the whole hull is through (a Bulwark 3.6 m, a Strider 2.2 m). False without a world or an exit door.
+## plane, within the bay's walls, under its roof) and the whole hull is through: every floor corner of its collider's
+## worst-case box (hull_corners) as it faces now lies behind the door plane (bay_contains depth >= 0). Backing in, a
+## Bulwark's centre is 4.14 m deep, a Strider's 3.62 m; walking in nose first 3.98 / 4.72 m. False without a world or
+## an exit door.
 func _in_exit(m: Node3D) -> bool:
 	if world == null or not is_instance_valid(world) or m == null:
 		return false
 	var bc := world.bay_contains(MissionWorld.EXIT_ID, m.global_position)
-	return bool(bc.get("inside", false)) and float(bc.get("depth", 0.0)) >= mech_radius(m)
+	if not bool(bc.get("inside", false)):
+		return false
+	for c: Vector3 in hull_corners(m):
+		if float(world.bay_contains(MissionWorld.EXIT_ID, c).get("depth", 0.0)) < 0.0:
+			return false
+	return true
 
 
-## The mech's capsule radius: its MechController's chassis (MechCatalog.movement capsule_radius, applied at spawn on every
-## machine, puppets too: MechController.apply_chassis), the Strider's for anything else.
-static func mech_radius(m: Node3D) -> float:
+## The 4 floor corners (world, 0.5 m above the feet) of mech `m`'s movement collider at its pose: the chassis' worst-case
+## box (MechCatalog.body_box: the walking capsule and the tight shell over every head, back item and pose; cached
+## statics) turned with the mech. Its MechController's chassis (on every machine, puppets too), the Strider's else.
+static func hull_corners(m: Node3D) -> PackedVector3Array:
 	var id: Variant = m.get("chassis_id")
-	return float(MechCatalog.movement(str(id) if id != null else "strider")["capsule_radius"])
+	var box := MechCatalog.body_box(str(id) if id != null else "strider")
+	var out := PackedVector3Array()
+	for x: float in [box.position.x, box.end.x]:
+		for z: float in [box.position.z, box.end.z]:
+			out.append(m.global_transform * Vector3(x, 0.5, z))
+	return out
 
 
 func _on_go(_elapsed: float) -> void:
@@ -534,15 +562,7 @@ func _evaluate_plan() -> bool:
 	_tick_entry(t, crew_f)
 	var orders := director.tick(t, _director_facts(enemies, crew_f, live))
 	for o: Dictionary in orders:
-		o["order_t"] = t   # when the host ordered it (_no_snap: a door already closing / shut then is not re-extended)
-		if crew:
-			Net.session().mission.host_wave(o)
-		_open(o)
-		if not source_bay(str(o["source"])).is_empty():
-			_spawn_wave(o)   # staged in the closed bay now; rolled out when the door is passable (_roll_due)
-			_rollouts.append({"wave": str(o["wave"]), "source": str(o["source"]), "open_at": float(o["open_at"])})
-		else:
-			_spawns.append(o)
+		dispatch_order(o, t)
 	_log_director()
 	var st := plan_state()
 	if st != _sent:
@@ -553,6 +573,40 @@ func _evaluate_plan() -> bool:
 	_present()
 	_check_outcome()
 	return changed
+
+
+## Host: one director order `o` made at `t`: broadcast (crew), schedule its door (_open) and create its units NOW, before
+## the door / hatch starts to open (W1.7: they exist, dormant, on every machine by open_at; the order's telegraph,
+## TELEGRAPH[kind] >= MIN_LEAD, is the margin the add events have to reach the clients):
+##   a gate bay / lift car (source_bay): staged in it, rolled out once the door is passable (_roll_due);
+##   a ramp / shaft / car-less lift (EnemySquad.can_stage_connector): staged at its start in the connector (inside the
+##     shaft opening, behind the lift leaves, up the ramp out of the crew's sight), arriving from open_at (_roll_due);
+##   anything else (a gate without a door, a test fixture without decks): spawned at open_at as before (_spawns).
+func dispatch_order(o: Dictionary, t: float) -> void:
+	o["order_t"] = t   # when the host ordered it (_no_snap: a door already closing / shut then is not re-extended)
+	if crew:
+		Net.session().mission.host_wave(o)
+	_open(o)
+	var sid := str(o["source"])
+	if not source_bay(sid).is_empty():
+		_spawn_wave(o)   # staged in the closed bay now; rolled out when the door is passable (_roll_due)
+		_rollouts.append({"wave": str(o["wave"]), "source": sid, "open_at": float(o["open_at"])})
+	elif _can_stage(sid, int(o["deck"])):
+		_spawn_wave(o, true)
+		_rollouts.append({"wave": str(o["wave"]), "source": sid, "open_at": float(o["open_at"]), "connector": true})
+	else:
+		_spawns.append(o)
+
+
+## Source `sid` is a connector a group can be staged in ahead of its open_at (W1.7).
+func _can_stage(sid: String, deck: int) -> bool:
+	var squad: Variant = drive.combat.squad if drive != null and drive.combat != null else null
+	if not is_instance_valid(squad):
+		return false
+	var kind := str(plan.source(sid).get("kind", ""))
+	if kind != "ramp" and kind != "shaft" and kind != "lift":
+		return false
+	return (squad as EnemySquad).can_stage_connector(plan.source(sid), deck)
 
 
 ## What the host broadcasts: rules.state() + {"dir": director.state(), "assets": {defend id: hp}}.
@@ -644,7 +698,67 @@ func _director_facts(enemies: Array, crew_f: Array, live: Array) -> Dictionary:
 	return {"alive": enemies, "garrison_alive": garrison, "wave_alive": wave_alive, "wave_pending": _pending.duplicate(),
 		"crew_deck": decks, "crew": crew_f, "wave_size": wave_sizes(), "objectives": rules.state(), "closed": [],
 		"active": pf.get("active", enemies), "engaging": pf.get("engaging", []), "pilots": pf.get("pilots", {}),
-		"kills": pf.get("kills", []), "source_route": _source_routes(crew_f), "busy_sources": bays.busy_sources()}
+		"kills": pf.get("kills", []), "source_route": _source_routes(crew_f), "busy_sources": bays.busy_sources(),
+		"source_wait": source_waits()}
+
+
+## Host (W1.8, PacingDirector "source_wait"): the plan sources that cannot take a new group now, {id: {why, free_in, inside}}:
+##   bay_occupied  a gate bay / lift car (MissionBays.has_interior) with enemy units of its deck inside or in its doorway
+##                 (staged ones included): never a second group into a bay with units in it;
+##   door_open     ... its door not fully shut (warn / opening / open / closing, or shut for less than a tick): a group is
+##                 staged only behind a shut door, which then runs its own warn -> opening;
+##   arriving      a ramp / shaft / car-less lift (no interior) whose order is still due (spawns at open_at) or whose last
+##                 load is still staged / rolling out through it: no group lands on top of another.
+## free_in: s until the door is shut again if nobody holds it (close_at + CLOSE), -1 when not known. Sealed sources and
+## the road doors are not listed (no group is ordered there).
+func source_waits() -> Dictionary:
+	var out := {}
+	if plan == null or world == null:
+		return out
+	var t := now()
+	var squad: Variant = drive.combat.squad if drive != null and drive.combat != null else null
+	var sq: EnemySquad = squad as EnemySquad if is_instance_valid(squad) else null
+	var due := {}
+	for o: Dictionary in _spawns:
+		due[str(o["source"])] = true
+	for s: Dictionary in plan.sources:
+		var id := str(s.get("id", ""))
+		var st := world.source_state(id)
+		var state := str(st.get("state", "shut"))
+		if state == "sealed":
+			continue
+		if bays.has_interior(id):
+			var inside := _units_in_bay(sq, id, int(s.get("deck", 0)))
+			var shut_at := float(st.get("close_at", INF)) + MissionWorld.CLOSE
+			var free_in := maxf(shut_at - t, 0.0) if shut_at < INF else 0.0
+			if inside > 0:
+				out[id] = {"why": "bay_occupied", "free_in": -1.0, "inside": inside}
+			elif state != "shut" or t < float(st.get("t", -INF)):
+				out[id] = {"why": "door_open", "free_in": free_in, "inside": 0}
+			continue
+		var busy := due.has(id)
+		if not busy:
+			for e: Variant in _src_units.get(id, []):
+				if is_instance_valid(e) and not (e as EnemyBase).destroyed() and ((e as EnemyBase).staged or (e as EnemyBase).is_rolling_out()):
+					busy = true
+					break
+		if busy:
+			out[id] = {"why": "arriving", "free_in": -1.0, "inside": 0}
+	return out
+
+
+## Live enemy units of deck `k` inside bay / car `id` or in its doorway (staged ones included; wrecks not).
+func _units_in_bay(sq: EnemySquad, id: String, k: int) -> int:
+	if sq == null:
+		return 0
+	var n := 0
+	for e in sq.enemies:
+		if not is_instance_valid(e) or e.is_queued_for_deletion() or e.destroyed() or e.spawn_deck != k:
+			continue
+		var bc: Dictionary = world.bay_contains(id, e.global_position if e.is_inside_tree() else e.position)
+		if bool(bc.get("inside", false)) or bool(bc.get("doorway", false)):
+			n += 1
+	return n
 
 
 ## Host: {source id: walk-route metres from the standing crew's centre on its deck} (EnemyNav.find_arc_path over the
@@ -733,6 +847,7 @@ func _log_director() -> void:
 				print("[mission] quiet deck %d %.1f s" % [int(ev["deck"]), float(ev["dur"])])
 			"scout":
 				print("[mission] scout call %s %s deck %d" % [ev["drone"], ev["ev"], int(ev["deck"])])
+				_notes("director scout d%d: %s %s" % [int(ev["deck"]), SCOUT_NOTE.get(str(ev["ev"]), str(ev["ev"])), ev["drone"]])
 			"hunt":
 				var k := int(ev["deck"])
 				var squad: Variant = drive.combat.squad if drive.combat != null else null
@@ -742,6 +857,82 @@ func _log_director() -> void:
 					sent = (squad as EnemySquad).send_garrison_hunt(k, int(ev["units"]), near)
 				print("[mission] release garrison-hunt deck %d size %d reason cap" % [k, sent])
 				CombatLog.note_release("garrison", k, "-", sent, null, "hunt")
+				if ev.has("reason"):
+					_notes("director hunt d%d: sent %d (garrison) why %s %s near x %.0f s %.0f" % [k, sent, ev["reason"],
+						_hold_numbers(ev), float(ev["x"]), float(ev["s"])])
+			"hold":
+				var what := (" " + str(ev["what"])) if ev.has("what") else ""
+				_notes("director hold d%d: %s%s %s" % [int(ev["deck"]), ev["reason"], what, _hold_numbers(ev)])
+			"follow":
+				print("[mission] follow %s deck %d moved %s -> %s (%s)" % [ev["wave"], int(ev["deck"]), ev["from"], ev["to"],
+					ev["why"]])
+				_notes("director follow d%d: %s @%s -> @%s (%s there)" % [int(ev["deck"]), ev["wave"], ev["from"], ev["to"],
+					ev["why"]])
+
+
+## Scout call events (PacingDirector) -> their hold code in the notes.
+const SCOUT_NOTE := {"expired": "scout_lapsed", "ignored": "scout_cooldown", "ceiling": "engage_ceiling",
+	"budget": "scout_budget", "empty": "no_patrol_left"}
+
+
+## "state build quiet 46.2 eng_ago 46.2 active 14 alive 14 flight 0 room 0 free 0 patrols 2 cap_in 0.0" of a hold / hunt
+## event ("-" for a number not known: no crew on the deck, never engaged, no cap estimate).
+static func _hold_numbers(ev: Dictionary) -> String:
+	var num := func(v: Variant) -> String: return "-" if float(v) < 0.0 else "%.1f" % float(v)
+	return "state %s quiet %s eng_ago %s active %d alive %d flight %d room %d free %d patrols %d cap_in %s" % [
+		ev.get("state", "-"), num.call(ev.get("quiet", -1.0)), num.call(ev.get("eng_ago", -1.0)), int(ev.get("active", 0)),
+		int(ev.get("alive", 0)), int(ev.get("flight", 0)), int(ev.get("room", 0)), int(ev.get("free", 0)),
+		int(ev.get("patrols", 0)), num.call(ev.get("cap_in", -1.0))]
+
+
+## Host / solo: one line into the round's notes (THE ROUND'S NOTES): Session.mission.note (the sidecar, stamped with the
+## shared clock; it also prints "[Net] <text>"), and to notes_sink when a test set one. Nothing on a client, nothing with
+## notes_on false.
+func _notes(text: String) -> void:
+	if not notes_on or not deciding():
+		return
+	if notes_sink.is_valid():
+		notes_sink.call(text)
+	var sess := Net.session()
+	if sess != null and sess.mission != null:
+		sess.mission.note(text)
+	else:
+		print("[notes] ", text)
+
+
+## Off: no notes and no hold explanations (the director's decisions are the same either way).
+func set_notes(on: bool) -> void:
+	notes_on = on
+	if director != null:
+		director.explain = on
+
+
+## Host: dropships report their troops to the notes (EnemySquad.enemy_spawned -> each EnemyDropDrone's troops_deployed /
+## destroyed_enemy), once the squad exists.
+func _wire_notes() -> void:
+	var sq: Variant = drive.combat.squad if drive.combat != null else null
+	if is_instance_valid(sq) and sq is EnemySquad and not (sq as EnemySquad).enemy_spawned.is_connected(_on_enemy_spawned):
+		(sq as EnemySquad).enemy_spawned.connect(_on_enemy_spawned)
+
+
+func _on_enemy_spawned(e: EnemyBase) -> void:
+	if not notes_on or not deciding() or not is_instance_valid(e) or not (e is EnemyDropDrone):
+		return
+	var ds := e as EnemyDropDrone
+	if not ds.troops_deployed.is_connected(_on_troops_deployed):
+		ds.troops_deployed.connect(_on_troops_deployed)
+	if not ds.destroyed_enemy.is_connected(_on_dropship_down):
+		ds.destroyed_enemy.connect(_on_dropship_down)
+
+
+func _on_troops_deployed(ds: EnemyDropDrone, troops: Array) -> void:
+	_notes("dropship %s deck %d deployed %d (%s)" % [ds.target_id, ds.spawn_deck, troops.size(),
+		"roof" if ds.drops_on_roof() else "street"])
+
+
+func _on_dropship_down(e: EnemyBase, _cause: String, _at: Vector3) -> void:
+	if e is EnemyDropDrone and not (e as EnemyDropDrone).has_deployed():
+		_notes("dropship %s killed before drop (deck %d)" % [e.target_id, e.spawn_deck])
 
 
 ## Host: {group id: units} for every reserve group of the plan (the director's half rule and the cap room it holds until
@@ -1064,7 +1255,7 @@ func _spawn_due() -> void:
 ##     (+ "bay" for a gate with a staging bay), ctx: {stack, world, squad, seed, crew, pool: plan.pool(deck), budget}) -> int
 ##   creates at most max_units units now, tagged wave = order.wave and spawn_deck = order.deck, arriving hunting, added
 ##   to the squad (so EnemySync streams them), and returns the units of that wave still to spawn (wave_pending).
-func _spawn_wave(o: Dictionary) -> void:
+func _spawn_wave(o: Dictionary, stage: bool = false) -> void:
 	var id := str(o["wave"])
 	var k := int(o["deck"])
 	var pool := plan.pool(k)
@@ -1074,11 +1265,77 @@ func _spawn_wave(o: Dictionary) -> void:
 	var bay := source_bay(str(o["source"]))
 	if not bay.is_empty():
 		src["bay"] = bay
+	elif stage:
+		src["stage"] = true   # W1.7: dormant at the connector's start until open_at (EnemySquad._release_wave_entry)
 	var cn := director.release_crew(id)   # the scale it was released at (a later rescale leaves it as it was ordered)
 	var ctx := {"stack": drive.stack, "world": drive.combat.world if drive.combat != null else null,
 		"squad": drive.combat.squad if drive.combat != null else null, "seed": drive.seed_value,
 		"crew": cn, "pool": pool, "budget": PacingDirector.reserve_budget(EnemySpawner.deck_budget(1, k), cn)}
+	var before := _spawn_view(o, bay) if notes_on and deciding() else {}
+	var sq: Variant = ctx["squad"]
+	var n0: int = (sq as EnemySquad).enemies.size() if is_instance_valid(sq) else 0
 	_pending[id] = maxi(EnemySpawner.spawn_wave(o, wave, src, ctx), 0)
+	if is_instance_valid(sq):
+		_src_units[str(o["source"])] = (sq as EnemySquad).enemies.slice(n0)   # this load (source_waits: arriving)
+	if not before.is_empty():
+		_note_spawn(o, src, bay, before)
+
+
+## The notes' view of a load just before it spawns (reads only): its wave's units so far, whether it is a follow-up (the
+## wave spawned before), the door's state and the units already inside the bay / car.
+func _spawn_view(o: Dictionary, bay: Dictionary) -> Dictionary:
+	var id := str(o["wave"])
+	var sid := str(o["source"])
+	var sq: Variant = drive.combat.squad if drive.combat != null else null
+	var total := 0
+	var inside := -1
+	if is_instance_valid(sq) and sq is EnemySquad:
+		total = int(((sq as EnemySquad).wave_counts().get(id, {}) as Dictionary).get("total", 0))
+		if not bay.is_empty() and world != null:
+			inside = 0
+			for e in (sq as EnemySquad).enemies:
+				if not is_instance_valid(e) or e.destroyed() or e.is_queued_for_deletion():
+					continue
+				var pos := e.global_position if e.is_inside_tree() else e.position
+				if bool(world.bay_contains(sid, pos).get("inside", false)):
+					inside += 1
+	var door := "none"
+	if not bay.is_empty() and world != null:
+		var st := world.source_state(sid)
+		door = str(st.get("state", "?"))
+		# This order got no opening of its own: the door was already in a cycle (open / opening / closing) that it only
+		# extended (MissionFlow._no_snap, MissionWorld.open_source), so the load is staged into a bay already open.
+		if door in ["open", "opening", "closing"] and float(st.get("open_at", INF)) < float(o["open_at"]) - 0.01:
+			door = "held"
+	return {"total": total, "follow": _pending.has(id), "door": door, "inside": inside}
+
+
+## One notes line per spawned load (THE ROUND'S NOTES): units spawned now, still pending, what limited it (the source's
+## LOAD, the cap room in max_units, the bay / car's room, or none: the whole rest), follow-up, door, units inside.
+func _note_spawn(o: Dictionary, src: Dictionary, bay: Dictionary, before: Dictionary) -> void:
+	var id := str(o["wave"])
+	var sq: Variant = drive.combat.squad if drive.combat != null else null
+	var after := 0
+	if is_instance_valid(sq) and sq is EnemySquad:
+		after = int(((sq as EnemySquad).wave_counts().get(id, {}) as Dictionary).get("total", 0))
+	var spawned := maxi(after - int(before["total"]), 0)
+	var pending := int(_pending.get(id, 0))
+	var remaining := spawned + pending
+	var load := maxi(int(src.get("load", 6)), 1)
+	var mu := maxi(int(o.get("max_units", remaining)), 0)
+	var count := mini(remaining, mini(mu, load))
+	var limit := "none"
+	if pending > 0:
+		if spawned < count:
+			limit = "bay" if not bay.is_empty() else "spawn"
+		elif count == load and load <= mu:
+			limit = "load"
+		else:
+			limit = "room"
+	var inside := int(before["inside"])
+	_notes("spawn %s @%s: %d units follow:%s door %s, %s inside, pending %d, limit %s, max %d, load %d, %s" % [id, o["source"],
+		spawned, "true" if bool(before["follow"]) else "false", before["door"], str(inside) if inside >= 0 else "-", pending,
+		limit, mu, load, str(o.get("reason", ""))])
 
 
 ## Host: staged gate groups whose door is passable roll out (EnemySquad.roll_out_wave); the door is held open while they
@@ -1092,6 +1349,14 @@ func _roll_due() -> void:
 	for r: Dictionary in _rollouts:
 		var src := str(r["source"])
 		var wid := str(r["wave"])
+		if bool(r.get("connector", false)):
+			# W1.7: a group staged in its connector starts its arrival at open_at (no door: nothing to wait for).
+			if t >= float(r["open_at"]):
+				if is_instance_valid(squad):
+					(squad as EnemySquad).roll_out_wave(wid, src)
+			else:
+				rest.append(r)
+			continue
 		var gone := _door_gone(src, float(r["open_at"]), t)
 		if gone != "":
 			# Rule 5: a staged group whose door got sealed / never opens is not left dormant behind it: withdrawn.
@@ -1100,7 +1365,7 @@ func _roll_due() -> void:
 			CombatLog.note_source("removed", src, wid, "staged", "%s:%d" % [gone, n])
 		elif t >= float(r["open_at"]) and _passable(src, float(r["open_at"]), t):
 			if is_instance_valid(squad):
-				(squad as EnemySquad).roll_out_wave(wid)
+				(squad as EnemySquad).roll_out_wave(wid, src)
 			hold_door(src, t + ROLL_OUT_HOLD)
 			if world != null:
 				bays.track(src, t + ROLL_OUT_HOLD, world.source_bay(src), source_bay(src))

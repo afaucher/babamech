@@ -3,7 +3,13 @@
 Feedback the user has given but said **not to start yet**, plus the independent code audit. When the user says go,
 route each item to its owner and move it out of here. Newest batch first.
 
-## 2026-11-28, Wasp playtest 1 (seed 72245, solo, ended on deck 2 at about 13 min): NEXT MILESTONE, not started
+## 2026-11-28, Wasp playtest 1 (seed 72245, solo, ended on deck 2 at about 13 min): ROUTED 2026-11-28
+Routed when the user said "Let's do the rest of the wasp playtest feedback":
+- Mech: W1.1, W1.2, W1.5 (camera side), W1.6a (mech colliders), Wasp visuals review.
+- Environment: W1.5 (slab colliders), W1.6 / W1.6a (one larger cargo entry and exit door, every door fits every chassis).
+- Missions: W1.8 (follow-up waits for the door to shut; approved), W1.7, review of the 8 m zone rule.
+- Engine: W1.9.
+- W1.3 / W1.4 logging: approved and being built by Engine and Missions.
 On 2026-11-28 the user said: "resume the work we paused, keeping the new feedback for the next milestone."
 The user: "Generally it worked pretty well. The biggest issue was with the camera and the ceiling and the floatiness
 sometimes fights you." The round's godot.log was rotated away by test runs, so only the net notes timeline survives.
@@ -29,6 +35,11 @@ sometimes fights you." The round's godot.log was rotated away by test runs, so o
   fit through only by passing its head through the wall (collider mismatch). We might need one larger cargo door for
   the entrance and exit." Check the door's collider against its visible frame, and the Wasp's hull against the opening.
   Proposal to decide: one larger cargo door for the entry and exit bays (the road doors are 12.8×9 m today).
+- **W1.6a No ducking: doors big enough for every mech (user, 2026-11-28).** "No ducking needed, we just need a large
+  enough door for all the mechs to walk in." Drop the auto-duck idea. Every door a crew mech must pass through (entry
+  and exit, road doors, bays, lift cars) fits every chassis at its flying or walking height with margin. Also audit
+  the mechs' colliders against their visible bodies (Wasp hull and head, Bulwark, Strider), so the opening a mech
+  needs is what it looks like it needs.
 - **W1.7 Wave bay doors open before the enemies spawn (Missions).** The user: "Sometimes the doors opened before the
   enemies spawned so they still pop in." Units must exist behind the closed door before it starts to open. Check the
   timing between the door opening and the squad spawning.
@@ -40,7 +51,55 @@ sometimes fights you." The round's godot.log was rotated away by test runs, so o
   after selection, just during. That would allow the whole menu to be more compact." Drop the detail line under each
   loadout slot. Show the full specs inside the weapon picker (per option, or for the highlighted one) while choosing.
   The panel can then shrink, and 1280×720 may fit without scrolling.
-- Already open from Mech's handoff: no auto-duck at door lintels; the 8 m zone rule (`ZONE_ALT`) is Mech's reading and
+- **W1.10 Found by Mech's Wasp visuals review (2026-11-28), not routed.** The shots are in
+  docs/design/chassis-concepts/build/wasp_review/.
+  - The HUD help line at the top has no shadow or outline, so it's unreadable over bright ceilings (MissionScene help
+    layer, Engine).
+  - The DOWN banner covers the middle of the mech, on every chassis (Missions or Engine).
+  - Minor (Engine's hangar pass): the debrief bay doesn't show the clamps; a bot's crew line doesn't name its chassis;
+    the weapon spec card covers your own mech while a picker is open.
+  - Mech is fixing its own findings: the HUD state line (LANDED while downed, no state while flying, THRUST on a
+    Wasp), the dead fan's guard not bent, and the bay light blowing out the view at lift-off.
+- **W2.0 TOP PRIORITY (user, 2026-11-29): "One of the biggest visible glitches now is the mech/environment collisions
+  and the camera penetrations."** The tight-fit collider prototype (Mech) and the camera / ceiling work (W1.2, W1.5)
+  are the levers. The playtest of the prototype must judge both.
+- **W3 feedback round (user, 2026-11-30): batched for the next round, not started** (user: "Let's batch the feedback
+  for the next round"):
+  - **W3.1 Flamethrower reach (Weapons).** "Extend the effective range of the flamethrower a bit more. It should be a
+    more concentrated stream." A longer effective range and a tighter stream.
+  - **W3.2 Bot preview shows the wrong mech (Engine, hangar).** "When adding bots, the preview always shows only a single
+    mech, but that isn't what deploys. Let's show the mech the bot will actually use and their loadout." The hangar
+    preview and crew line show each bot's real chassis and loadout (BotLoadout / BotProfile pick).
+  - **W3.3 No weapon combining (Weapons, Engine).** "When adding two coil guns they combine, leaving a slot empty. This
+    doesn't make sense. Let's just add each weapon. No combining." Each slot keeps its own weapon; remove the paired
+    or merged-weapon behaviour.
+- **W2.5 DECIDED 2026-11-29: Jolt physics + tight-fit colliders (user: "Lets do jolt+tight").** The user playtested
+  both and said "They both feel good". Mech leads; Environment has the boundary leak and survey pins, Missions has
+  spacing / depots / bay bots, antigravity has bot routing by body, Engine has the project setting. The ramp-end guards
+  are still the user's decision (Bulwark 1.5 m, Wasp 1.0 m too wide at the guards). User, 2026-11-29: "Decide later".
+  Ramps stay unchanged for now.
+- **W2.3 Shadows from the deck above (user, 2026-11-29, recorded).** "You can see shadows from the above level on the
+  ceiling and sometimes on the floor of the current [deck]." The upper deck's geometry casts through the slab into
+  the current deck. Likely the key light's shadow casting or the slab not occluding it (Environment, CityLightRig).
+  Possibly the same cause as R2.5's diagonal shadow band. Keep the look identical apart from removing the leak.
+- **W2.4 Troops killed mid-drop freeze in the air (user, 2026-11-29, recorded).** "If you shoot troops when dropping
+  through the hole their corpse sticks in the air." Troops shot while falling through a shaft or floor hole leave a
+  wreck or corpse hanging where they died. The death or wreck needs to keep falling, or settle on the floor below,
+  on every machine (Missions, enemy wreck fx / troop death).
+- **W2.1 Round log doesn't record the chassis or loadout (recorded 2026-11-29, not started).** The round of seed
+  138061 (Bulwark, twin radiators, triple lasers) had no chassis, loadout or equipment line. Log them at launch for
+  every pilot.
+- **W2.2 Right leg takes most hits (being checked, read-only; no tuning).** On the Bulwark in seed 138061 the right
+  leg took 20 of 39 hits, the left leg 3. Mech is making hitbox wireframe images per chassis and explaining how the
+  hit component is chosen.
+- **Mech's collider proposals: DECIDED 2026-11-29.** The user: "The colliders on the mechs should cover their whole
+  body." Routed to Mech; how to cover the barrels in (e) is to be proposed. The original list:
+  - (a) Wasp capsule 5 m → 8 m tall, once the doors are 12.3 m+.
+  - (b) Wasp fan shapes (Mech says skip).
+  - (c) Bulwark pod box.
+  - (d) Strider capsule up to ~11.8 m.
+  - (e) amend chassis rule 5.4, since barrels stick out 2–4.2 m past the collider.
+- Already open from Mech's handoff: the 8 m zone rule (`ZONE_ALT`) is Mech's reading and
   touches Missions' files, so it needs review; the Wasp HUD, hangar and mission visuals haven't been rendered or reviewed.
 
 ## 2026-11-25, round 2: ROUTED 2026-11-26 (user: "start on the rest of the playtest feedback")
@@ -88,12 +147,12 @@ indicators; the friendly-fire guard and bots), with 3x3 grids for the artillery 
   enemy and player mortar shell), not a new marked circle.
 - Phase 3 (political center, military output, evacuate VIPs) stays queued; the APC escort question is still open.
 
-## Queued next for Mech (after its playtest batch)
+## Queued next for Mech: DONE 2026-11-28 (Wasp playable, 7ae217d; follow-ups are W1.x)
 - **Wasp (drone-style hover chassis):** iterate on the body and the idea until the user is happy: 3x3 grids, user
   picks, in-engine reviews. Hover movement, networking and AI are designed with Engine and Missions before gameplay
   is built (chassis-rules.md).
 
-## Code organization audit (2026-11-26; queued, not started)
+## Code organization audit: DONE (refactor sweep tiers 1-3, eb82019 / daa4d1c)
 A second, read-only review by a cloud session, about whether code is in the right classes and folders. It's on remote
 branch `origin/ccr-8e014eac-5544o3` (commit 18666a3) as `docs/code-organization-audit.md`, not merged here. Read it with
 `git show origin/ccr-8e014eac-5544o3:docs/code-organization-audit.md`. Its verdict: the layering is sound and net/ is

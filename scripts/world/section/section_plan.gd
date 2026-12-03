@@ -41,9 +41,11 @@ extends RefCounted
 ##   boundaries   [{deck, edge: s0 | s1 | x0 | x1, kind: bulkhead | window, backdrop, gates: [{kind: road_door |
 ##                  blast_door | collapsed | tram_door, role: entry | exit | none | "", axis, line, x, s, width, h}]}]
 ##                  the four walls of every deck: s0 / s1 close the ends of the arc, x0 / x1 the sides (boundary_rect).
-##                  Spine ends: one ROAD_DOOR_W door on the avenue lane: road_door (role entry / exit) where the crew
-##                  comes in / leaves, else role none: blast_door (a wave gate) or collapsed. tram_door: TRAM_DECK only,
-##                  both arc ends, on the rail lane. Other gates: blast_door, role "". Wave sources: blast_door only.
+##                  Spine ends: one ROAD_DOOR_W door on the avenue lane: road_door (role entry / exit, CARGO_DOOR_W x
+##                  CARGO_DOOR_H) where the crew comes in / leaves, else role none: blast_door (a wave gate) or
+##                  collapsed. tram_door: TRAM_DECK only, both arc ends, on the rail lane (TRAM_DOOR_W x TRAM_DOOR_H).
+##                  Other gates: blast_door, role "". Wave sources: blast_door only. Every gate but the tram door is
+##                  13 m tall (ROAD_DOOR_H = CARGO_DOOR_H: every door a crew mech can enter fits every chassis).
 ##   hooks        [{kind: checkpoint | cordon | patrol | pylon | banner | holding | station, deck, x, s, ...}]
 ##
 ## DECK VIEW. `deck_view(k)` gathers what a geometry builder needs for one deck, in that deck's (x, s), read-only:
@@ -69,7 +71,13 @@ const SPINE_LANES := [["ramp_a", 10.0], ["avenue", 14.0], ["rail", 6.0], ["ramp_
 const SPINE_W := 40.0
 const TRAM_DECK := 0             ## the one deck with tram track, station and tram doors
 const ROAD_DOOR_W := 14.0        ## a road door's gate in an end wall (12.8 m clear between its jambs)
-const ROAD_DOOR_H := 9.0
+## Every door a crew mech can enter fits every chassis, the Wasp at flying height included (W1.6, 2026-11-29: was 9 m):
+## every blast_door (the spine-end wave gate, the arc-end cross-line gates, the side-wall gates) and collapsed gate.
+const ROAD_DOOR_H := 13.0
+## The crew's entry / exit road door (role entry / exit on the spine ends, W1.6). Its own constant for its meaning; the
+## same size as a road door since every road door became 13 m tall.
+const CARGO_DOOR_W := 14.0
+const CARGO_DOOR_H := 13.0
 const TRAM_DOOR_W := 3.8         ## the tram door's clear width (too narrow for a mech)
 const TRAM_DOOR_H := 4.6
 ## A ramp spans whole rows (top cross line to foot cross line) but its slope starts and ends this far past the edge of the
@@ -96,9 +104,14 @@ const MIN_ROW := 60.0            ## shortest row on the top deck
 const MIN_DECKS := 2
 const MAX_DECKS := 5
 
-## A cross road bridges a ramp's cut only where a mech walking down the ramp clears the bridge's underside by this much
-## (CityPlan.BRIDGE_CLEAR: mech 8 m + 1.5 m); elsewhere the cut runs on under the road and nothing drives across it.
-const BRIDGE_CLEARANCE := 9.5
+## PUBLIC, the one source for bridge headroom: a cross road bridges a ramp's cut only where the clear height from the
+## ramp's walkable surface up to the bridge's underside (the road's slab bottom, `slab` m under the upper deck's floor) is
+## at least this, measured at the highest ramp point under the bridge: the edge of the cross road's strip nearer the
+## ramp's head (bridge_lines). Elsewhere the cut runs on under the road and nothing drives across it. 13 m since
+## 2026-11-29 (user ruling: bridges leave the same clearance as every door a crew mech can enter, ROAD_DOOR_H /
+## CARGO_DOOR_H; was 9.5 = mech 8 m + 1.5 m). The tallest chassis is the Strider at 11.74 m (comb, walking;
+## tests/test_mech_envelope.gd). CityPlan.BRIDGE_CLEAR reads this constant, so the city drawing and collision agree.
+const BRIDGE_CLEARANCE := 13.0
 ## Road segment forms (what stands in a segment's reserved strip; the strip itself never moves).
 const FORMS: Array[String] = ["street", "lane", "pedestrian", "none"]
 ## Carriageway width of each form; -1 = the road line's own width.
@@ -1054,10 +1067,14 @@ static func _run_frac(run: Vector2, s: float) -> float:
 
 
 ## The cross lines of ramp ci's upper (`from`) deck with no bridge over its cut: strictly between its head and foot,
-## where a mech walking down would not clear the road's underside (BRIDGE_CLEARANCE, measured on the ramp's centre line at
-## the road's edge nearer the head, down the fitted slope run from run_top). Empty for anything but a ramp, or with param
-## bridge_rule 0. Default grade: exactly the first line past the head. (Never changes anything stored: the vehicle route
-## keeps to the spine there.)
+## where a mech walking down would not clear the road's underside (BRIDGE_CLEARANCE). Measured at the HIGHEST ramp point
+## under the bridge's whole strip: the ramp falls linearly down its fitted slope run from run_top (pitch over the run), so
+## over the strip (line_s +- line_width / 2 along the run) that is the strip's edge nearer the head (the run's top if the
+## strip reaches past it); the surface is level across the ramp's width (decks are concentric cylinders about the x axis),
+## so the centre line and both side edges give the same height. Clear height there = depth of the ramp below the upper
+## floor - slab. Empty for anything but a ramp, or with param bridge_rule 0. Default grade: exactly the first line past
+## the head (the next one has 23 m or more over seeds 1-40 at 2 / 3 / 5 decks). (Never changes anything stored: the
+## vehicle route keeps to the spine there.)
 func bridge_lines(ci: int) -> Array[int]:
 	var out: Array[int] = []
 	var c: Dictionary = connectors[ci]
@@ -1672,13 +1689,15 @@ func _make_boundaries() -> void:
 						continue
 					var kind := "blast_door"
 					var role := "none"
+					var door := Vector2(ROAD_DOOR_W, ROAD_DOOR_H)
 					if is_entry or is_exit:
 						kind = "road_door"
 						role = "entry" if is_entry else "exit"
+						door = Vector2(CARGO_DOOR_W, CARGO_DOOR_H)     # the crew's cargo door (W1.6)
 					elif roll < 0.4:
 						kind = "collapsed"
 					gates.append({"kind": kind, "role": role, "axis": "s", "line": i, "x": (av.x + av.y) * 0.5, "s": s_wall,
-							"width": ROAD_DOOR_W, "h": ROAD_DOOR_H})
+							"width": door.x, "h": door.y})
 					if k == TRAM_DECK:
 						gates.append({"kind": "tram_door", "role": "", "axis": "s", "line": i, "x": (rl.x + rl.y) * 0.5,
 								"s": s_wall, "width": TRAM_DOOR_W, "h": TRAM_DOOR_H})

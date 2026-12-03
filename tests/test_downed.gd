@@ -721,9 +721,9 @@ func _drive_defend() -> void:
 # --- I ---------------------------------------------------------------------------------------------------------------
 
 ## For every seed in SAFE_SEEDS, every deck, every seat (0-3), both chassis: DownedCrew.arrival_spot is a safe standing
-## spot for the widest capsule on THAT deck (DownedCrew.spot_problems: off lift platforms / floor openings / cuts / ramps,
-## free on the fit mask, the widest capsule clear of static collision, floor under its whole footprint), the same for both
-## chassis, two seats never closer than SEAT_APART; the objective-near spot of every defend / hold (60-90 m) passes the same
+## spot for the widest collider on THAT deck (DownedCrew.spot_problems: off lift platforms / floor openings / cuts / ramps,
+## free on the fit mask, room for the widest shell to turn clear of static collision, floor under its walking capsule),
+## the same for every chassis, two seats never closer than DownedCrew.seat_apart(); the objective-near spot of every defend / hold (60-90 m) passes the same
 ## criteria. Then a mech of each chassis dropped on every spot at once is still on that deck 5 s later (and has not slid
 ## off it). Seed 6 deck 1 (a lift arrival) is checked by name.
 func _safe_spots() -> void:
@@ -769,19 +769,19 @@ func _safe_spots() -> void:
 				var xf: Transform3D = got["xf"]
 				var why := DownedCrew.spot_problems(td.stack, k, xf.origin, space)
 				n_spots += 1
-				if not check(why == "", tag + ": a safe spot for the widest capsule (%s)" % why):
+				if not check(why == "", tag + ": a safe spot for the widest collider (%s)" % why):
 					bad += 1
 				var a := td.stack.to_deck_arc(xf.origin)
 				var p := Vector2(float(a["x"]), float(a["s"]))
 				for q in mine:
-					check(q.distance_to(p) >= DownedCrew.SEAT_APART - 0.01, tag + ": %.1f m from another seat's spot" % q.distance_to(p))
+					check(q.distance_to(p) >= DownedCrew.seat_apart() - 0.01, tag + ": %.1f m from another seat's spot" % q.distance_to(p))
 				mine.append(p)
 				if sd == 6 and k == 1:
 					eq(str(arr["kind"]), "lift", "seed 6 deck 1's arrival is a lift")
 					for ci in sec.connectors.size():
 						if str(sec.connectors[ci]["kind"]) == "lift":
-							var lr := sec.connector_rect(ci, 1).grow(CityPlan.MECH_R_MAX)
-							check(not lr.has_point(p), tag + ": off lift %d's platform by the widest capsule (%s)" % [ci, p])
+							var lr := sec.connector_rect(ci, 1).grow(DownedRules.widest_body().x)
+							check(not lr.has_point(p), tag + ": off lift %d's platform by the widest reach (%s)" % [ci, p])
 				spots.append([tag, k, xf])
 			# The objective-near spot (a defend / hold active on this deck).
 			var objs: Array = td.mission.rules.objectives if td.mission != null and td.mission.rules != null else []
@@ -796,13 +796,13 @@ func _safe_spots() -> void:
 				var xf2: Transform3D = nr["xf"]
 				var why2 := DownedCrew.spot_problems(td.stack, k, xf2.origin, space)
 				n_spots += 1
-				if not check(why2 == "", tag + ": a safe spot for the widest capsule (%s)" % why2):
+				if not check(why2 == "", tag + ": a safe spot for the widest collider (%s)" % why2):
 					bad += 1
 				spots.append([tag, k, xf2])
 		bw.queue_free()
-		# Drop tests: every spot at once, one chassis at a time (seats are SEAT_APART apart; an objective-near spot may sit
+		# Drop tests: every spot at once, one chassis at a time (seats are seat_apart() apart; an objective-near spot may sit
 		# by an arrival spot, so those go in a second wave).
-		for ch: String in ["strider", "bulwark"]:
+		for ch: String in ["strider", "bulwark", "wasp"]:
 			for wave in 2:
 				var live: Array = []
 				for sp: Array in spots:
@@ -826,8 +826,10 @@ func _safe_spots() -> void:
 					var sp: Array = l[0]
 					var k2 := td.stack.deck_at(mm.global_position)
 					var moved := mm.global_position.distance_to((sp[2] as Transform3D).origin)
-					if not check(k2 == int(sp[1]) and moved < 3.0, "%s, %s: still on deck %d after 5 s (deck %d, moved %.1f m)" % [
-							sp[0], ch, int(sp[1]), k2, moved]):
+					var a0 := td.stack.to_deck_arc((sp[2] as Transform3D).origin)
+					var a1 := td.stack.to_deck_arc(mm.global_position)
+					if not check(k2 == int(sp[1]) and moved < 3.0, "%s, %s: still on deck %d after 5 s (deck %d, moved %.1f m: (%.1f, %.1f) -> (%.1f, %.1f, h %.1f))" % [
+							sp[0], ch, int(sp[1]), k2, moved, float(a0["x"]), float(a0["s"]), float(a1["x"]), float(a1["s"]), float(a1["h"])]):
 						bad += 1
 					mm.queue_free()
 				await frames(2)

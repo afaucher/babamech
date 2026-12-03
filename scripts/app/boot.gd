@@ -113,8 +113,28 @@ static func _prune_test_settings() -> void:
 			DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
 
 
+## W1.4: a test process never writes telemetry / notes where played rounds keep theirs (NetTelemetry.DIR, user://net, pruned
+## at 40 files: test crews used to push the played round's CSV and notes out). Each test gets
+## TEST_NET_DIR/<test>[_<link>_<role><index>] (Session.telemetry_dir; a test may still pick its own). Its godot output goes
+## to test_runner.ps1's --log-file (test_logs/godot/), never user://logs, so it doesn't rotate the player's godot.log; and
+## RoundLog stays off under --run-test.
+const TEST_NET_DIR := "user://test_net"
+static var test_telemetry_dir := ""
+
+
+func _isolate_test_telemetry(test_name: String) -> void:
+	var args := OS.get_cmdline_user_args()
+	var role := arg_value(args, "--net-role")
+	var tag := test_name + ("_%s_%s%s" % [arg_value(args, "--net-link"), role, arg_value(args, "--net-index")] if role != "" else "")
+	test_telemetry_dir = "%s/%s" % [TEST_NET_DIR, tag]
+	var sess := Net.session()
+	if sess != null:
+		sess.telemetry_dir = test_telemetry_dir
+
+
 func _run_test(test_name: String) -> void:
 	_isolate_test_settings(test_name)
+	_isolate_test_telemetry(test_name)
 	var path := "res://tests/%s.gd" % test_name
 	if not ResourceLoader.exists(path):
 		push_error("No such test: " + path)

@@ -28,7 +28,8 @@ extends Node3D
 ##   --city site=section,seed=1,deck=0,camera=farm_far
 ## Mission world (MissionLab, site "stack" only): option "mission" puts MissionWorld's doors, flag, relay and hold zone in
 ## the stack and loops them; "mission_phase" pins one look; cameras mission_gate / _bay / _lift / _flag / _asset, and the
-## bulkhead doors entry_door / exit_door / tram_door / tram_door_s1 (docs/design/city-spine.md §4).
+## bulkhead doors entry_door / exit_door / entry_bay (the entry door from inside its bay) / tram_door / tram_door_s1
+## (docs/design/city-spine.md §4).
 ##   --city site=stack,seed=1,mission=all,mission_phase=warn,camera=mission_gate
 ##   --city site=stack,seed=1,deck=0,mission=doors,mission_phase=open,camera=entry_door
 ## Downtown (docs/design/city-downtown.md): param "downtown" is the zone's share of the blocks on its own; on a section
@@ -71,7 +72,7 @@ const PARAMS := [
 const FORMS_OFF := {"f_lane": 0.0, "f_pedestrian": 0.0, "f_none": 0.0}
 const CAMERAS := ["lab", "avenue", "street", "rooftop", "plaza", "pillar", "park", "gate", "props", "ramp", "shaft", "ramp_foot",
 		"ramp_under", "ramp_head", "ramp_cut", "farm_far", "farm_near", "farm_gate", "mission_gate", "mission_bay", "mission_air", "mission_air_farm", "mission_lift", "mission_flag", "mission_flag_far",
-		"mission_asset", "entry_door", "exit_door", "tram_door", "tram_door_s1", "downtown_avenue", "downtown_perch", "downtown_plaza", "downtown_arcade", "downtown_top", "downtown_street",
+		"mission_asset", "entry_door", "exit_door", "entry_bay", "tram_door", "tram_door_s1", "downtown_avenue", "downtown_perch", "downtown_plaza", "downtown_arcade", "downtown_top", "downtown_street",
 		"tint_street", "variety_top", "alley", "alley_top", "alley_pillar", "lane", "pedestrian", "court", "gap_slit", "gap_footpath",
 		"sign_lift", "sign_ramp", "sign_road", "station", "spine_top", "spine_cross", "spine_ramp", "spine_ramp_close", "spine_door"]
 const SETTLE_FRAMES := 8         ## rebuild once the sliders have been still this long
@@ -457,7 +458,7 @@ func _apply_view() -> void:
 				on = dv["district"]
 				eye = dv["eye"]
 				target = dv["target"]
-		"mission_gate", "mission_bay", "mission_air", "mission_air_farm", "mission_lift", "mission_flag", "mission_flag_far", "mission_asset", "entry_door", "exit_door", "tram_door", "tram_door_s1":     # MissionLab
+		"mission_gate", "mission_bay", "mission_air", "mission_air_farm", "mission_lift", "mission_flag", "mission_flag_far", "mission_asset", "entry_door", "exit_door", "entry_bay", "tram_door", "tram_door_s1":     # MissionLab
 			var mv := mission_lab.view(str(options["camera"]))
 			if not mv.is_empty():
 				on = mv["district"]
