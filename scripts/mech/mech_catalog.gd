@@ -196,7 +196,7 @@ static func _fit_id(id: String, drafts: bool) -> String:
 ##   splash_damage / splash_radius (m), target_heat (heat added to the target per hit), ammo (-1 = unlimited), growth
 ##   (drawn size multiplier) / growth_full (m to reach it), size (m, drawn launch size), trail (s of trail), impact_radius
 ##   (m, ImpactFx R), muzzle (model units ahead of the mount point where shots leave). active_heat is per trigger cycle:
-##   per shot, per salvo for salvo weapons. Optional: max_per_mech, explosive, prop_blast (splash Δv on city props only,
+##   per shot, per salvo for salvo weapons. Optional: explosive, prop_blast (splash Δv on city props only,
 ##   default splash_knockback), and the per-weapon extras.
 ##   slew (°/s): how fast a direct-fire weapon pivots at its mount toward the aim point (weapons.md §4.4; default
 ##   Combat.PIVOT_SLEW; pivot range Combat.PIVOT_YAW / _PITCH_DOWN / _PITCH_UP unless the entry sets yaw_arc /
@@ -246,16 +246,19 @@ const WEAPONS := {
 		"muzzle": 1.3, "explosive": true, "min_range": 30.0, "flight_base": 2.0, "flight_per_100": 1.0, "scatter_max": 3.0,
 		"splash_knockback": 4.0, "splash_lift": 3.0, "apex_min": 10.0, "apex_max": 28.0, "prop_blast": 8.0},
 	"railgun": {"name": "Coil Railgun", "mounts": ["shoulder"], "weight": 14.0, "passive_heat": 1.0, "active_heat": 30.0,
-		"note": "One big charged shot; pierces. 18 rounds. One per mech.",
+		"note": "One big charged shot; pierces. 18 rounds.",
 		"kind": "slug", "damage": 200.0, "rate": 0.25, "salvo": 1, "reload": 0.0, "speed": 200.0, "range": 400.0,
 		"falloff_start": 400.0, "falloff_min": 1.0, "spread": 0.0, "knockback": 14.0, "splash_damage": 0.0, "splash_radius": 0.0,
 		"target_heat": 0.0, "ammo": 18, "growth": 1.5, "growth_full": 120.0, "size": 1.0, "trail": 1.5, "impact_radius": 3.5,
-		"muzzle": 2.05, "max_per_mech": 1, "charge": 1.0, "pierce": 3, "pierce_loss": 0.25, "cancel_heat": 10.0, "charge_steps": 4, "slew": 90.0},
+		"muzzle": 2.05, "charge": 1.0, "pierce": 3, "pierce_loss": 0.25, "cancel_heat": 10.0, "charge_steps": 4, "slew": 90.0},
+	# Flamer (W3.1, 2026-12-03: reach 45 -> 58 m, a concentrated jet): `size` is the jet's tongue width (m) and with range
+	# and spread sizes BOTH the drawn Stream (FlamerFx) and the chunks' hit radius (FlameChunk.jet_radius / jet_edge).
+	# growth / growth_full are not read by the flamer (kept neutral for WEAPON_STATS).
 	"flamer": {"name": "Flamer", "mounts": ["side", "shoulder"], "weight": 3.0, "passive_heat": 1.0, "active_heat": 0.6,
 		"note": "Short range; a focused jet that overheats the target.",
-		"kind": "flame", "damage": 1.5, "rate": 10.0, "salvo": 1, "reload": 0.0, "speed": 32.0, "range": 45.0,
-		"falloff_start": 45.0, "falloff_min": 1.0, "spread": 5.0, "knockback": 0.0, "splash_damage": 0.0, "splash_radius": 0.0,
-		"target_heat": 2.2, "ammo": -1, "growth": 6.0, "growth_full": 45.0, "size": 0.25, "trail": 0.0, "impact_radius": 0.0,
+		"kind": "flame", "damage": 1.5, "rate": 10.0, "salvo": 1, "reload": 0.0, "speed": 45.0, "range": 58.0,
+		"falloff_start": 58.0, "falloff_min": 1.0, "spread": 1.5, "knockback": 0.0, "splash_damage": 0.0, "splash_radius": 0.0,
+		"target_heat": 2.2, "ammo": -1, "growth": 1.0, "growth_full": 58.0, "size": 1.2, "trail": 0.0, "impact_radius": 0.0,
 		"muzzle": 0.85, "slew": 180.0},
 	# Flak (weapons.md §3.10): a fast straight shell with a proximity fuse. Armed after arm_distance m, it bursts where its
 	# path passes closest to a hit sphere within fuse_radius m of it (any target CombatWorld.spares doesn't spare), on any
@@ -438,8 +441,6 @@ static func sanitize_loadout(chassis_id: String, loadout: Dictionary, drafts: bo
 	for hp: Dictionary in c["hardpoints"]:
 		var w := str(src.get(hp["id"], ""))
 		var ok := w != "" and fits(hp, w) and float(WEAPONS[w].get("weight", 0.0)) <= heavy
-		if ok and int(WEAPONS[w].get("max_per_mech", 0)) > 0:   # e.g. one railgun per mech: later hardpoints are emptied
-			ok = out.values().count(w) < int(WEAPONS[w]["max_per_mech"])
 		out[hp["id"]] = w if ok else ""
 	return out
 

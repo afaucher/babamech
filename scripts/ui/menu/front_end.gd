@@ -213,6 +213,9 @@ func _exit_tree() -> void:
 func panel_width() -> float:
 	var c := get_viewport_rect().size if is_inside_tree() else Vector2(UiScale.BASE)
 	var w := minf(WIDE_PANEL, c.x - BAY_ASPECT * c.y) if wide() else clampf(roundf(c.x * 0.35), PANEL_MIN, PANEL_MAX)
+	if screen == "debrief":   # the board's natural width (it sits in the panel's place: W1.10c)
+		var cols := (NetMission.last_debrief.get("pilots", []) as Array).size()
+		w = maxf(w, DebriefBoard.natural_width(cols) + 2.0 * DEBRIEF_MARGIN)
 	# The bay preview keeps at least BAY_ASPECT (width / height): narrower, its 4-mech frame backs out of the bay.
 	return maxf(minf(w, c.x - BAY_ASPECT * c.y), PANEL_FLOOR)
 
@@ -447,11 +450,13 @@ func _build_hangar() -> void:
 		cols = _columns()
 		_into = cols[0]
 	var compact := not cols.is_empty() and panel_width() < WIDE_PANEL - 1.0   # 1280x720: tighter, to fit 720 px
+	_crew_font = 16 if compact else FONT
 	_section_gap = 4 if not cols.is_empty() else 10
 	_title("Hangar", 32 if compact else 40)
 	if cols.is_empty():
 		_text("Pre-mission: pick your mech and loadout.", 17, Color(0.7, 0.72, 0.75))
 	_section("Crew")
+	sync_bot_picks(OS.get_cmdline_user_args())   # host: every bot's real mech before the line-up shows (W3.2)
 	crew_list = VBoxContainer.new()
 	crew_list.add_theme_constant_override("separation", 2 if compact else 6)
 	_box().add_child(crew_list)
@@ -639,11 +644,50 @@ func _show_spec(w: String, key: int, pick: Control) -> void:
 	spec_card.custom_minimum_size = Vector2(SPEC_W, 0)
 	spec_card.size = Vector2(SPEC_W, 0)
 	spec_card.reset_size()
-	var canvas := get_viewport_rect().size
-	var x := left_panel.size.x + 20.0 if left_panel != null else 600.0
-	var y := clampf(pick.get_global_rect().position.y, 16.0, maxf(canvas.y - spec_card.get_combined_minimum_size().y - 16.0, 16.0))
-	spec_card.position = Vector2(minf(x, canvas.x - SPEC_W - 16.0), y)
+	spec_card.position = spec_spot(pick.get_global_rect().position.y, spec_card.get_combined_minimum_size())
 	spec_card.visible = true
+
+
+## Where the spec card goes (W1.10d): over the bay, never over this pilot's own mech (its on-screen box,
+## local_mech_rect): beside the panel at the picker's height if that is clear of it, else the bay's right edge, else the
+## top or the bottom of the bay on either side; the first spot clear of the mech wins (the last tried otherwise).
+func spec_spot(pick_y: float, card: Vector2) -> Vector2:
+	var canvas := get_viewport_rect().size
+	var bay_l := (left_panel.size.x if left_panel != null else 600.0) + 20.0
+	var bay_r := canvas.x - card.x - 16.0
+	var y := clampf(pick_y, 16.0, maxf(canvas.y - card.y - 16.0, 16.0))
+	var mine := local_mech_rect()
+	var spots: Array[Vector2] = [Vector2(bay_l, y), Vector2(bay_r, y), Vector2(bay_l, 16.0), Vector2(bay_r, 16.0),
+		Vector2(bay_l, canvas.y - card.y - 16.0), Vector2(bay_r, canvas.y - card.y - 16.0)]
+	for s in spots:
+		var p := Vector2(minf(s.x, bay_r), s.y)
+		if mine.size == Vector2.ZERO or not Rect2(p, card).intersects(mine):
+			return p
+	return Vector2(minf(spots[0].x, bay_r), spots[0].y)
+
+
+## This pilot's mech in the bay preview, as a rect on the canvas (its measured box's 8 corners projected); empty when
+## the stage shows no bay.
+func local_mech_rect() -> Rect2:
+	if stage == null or not stage.in_bay or stage.bay == null or stage.camera == null:
+		return Rect2()
+	var entries := _crew_entries()
+	var idx := -1
+	for i in entries.size():
+		if bool((entries[i] as Dictionary).get("you", false)):
+			idx = i
+	if idx < 0 or idx >= stage.models.size():
+		return Rect2()
+	var srect := stage.get_global_rect()
+	var scale := srect.size / Vector2(stage.viewport.size)
+	var box := stage.bay.mech_box(idx)
+	var lo := Vector2(INF, INF)
+	var hi := Vector2(-INF, -INF)
+	for k in 8:
+		var g := srect.position + stage.camera.unproject_position(stage.bay.to_global(box.get_endpoint(k))) * scale
+		lo = lo.min(g)
+		hi = hi.max(g)
+	return Rect2(lo, hi - lo)
 
 
 func _hide_spec() -> void:
@@ -676,26 +720,28 @@ func _build_debrief() -> void:
 
 const DEBRIEF_MARGIN := 28
 
-## Fit the board: over the bay, right of the menu panel, when it fits there at its minimum column widths; else across the
-## whole screen above the footer (Next stays reachable), with the panel's notes hidden under it. Re-run on resize.
+## Fit the board (W1.10c): in the menu panel's place, above the footer, so the whole bay (the mechs in their clamps)
+## stays in view beside it; the panel widens to the board's width while the bay keeps BAY_ASPECT (panel_width). When
+## even its minimum columns don't fit there (a 1024x768 window), across the whole screen above the footer instead.
+## The panel's own notes hide under it either way (the board carries the outcome). Re-run on resize.
 func _place_debrief() -> void:
 	var t := DebriefStats.table(NetMission.last_debrief)
 	var canvas := get_viewport_rect().size
 	var m := float(DEBRIEF_MARGIN)
 	var cols := (t["columns"] as Array).size()
 	var rows := (t["rows"] as Array).size()
-	var right := DebriefBoard.fit(cols, rows, canvas.x - panel_width() - 2.0 * m, canvas.y - 2.0 * m)
-	var wide := not bool(right["ok"])
-	var reserve := footer.get_combined_minimum_size().y + 2.0 * m if wide else 0.0
-	var f := right if not wide else DebriefBoard.fit(cols, rows, canvas.x - 2.0 * m, canvas.y - 2.0 * m - reserve)
-	debrief_layer.add_theme_constant_override("margin_left", int(m if wide else panel_width() + m))
-	debrief_layer.add_theme_constant_override("margin_right", int(m))
+	var reserve := footer.get_combined_minimum_size().y + m
+	var pw := panel_width()
+	var inside := DebriefBoard.fit(cols, rows, pw - 2.0 * m, canvas.y - 2.0 * m - reserve)
+	var wide := not bool(inside["ok"])
+	var f := inside if not wide else DebriefBoard.fit(cols, rows, canvas.x - 2.0 * m, canvas.y - 2.0 * m - reserve)
+	debrief_layer.add_theme_constant_override("margin_left", int(m))
+	debrief_layer.add_theme_constant_override("margin_right", int(m if wide else canvas.x - pw + m))
 	debrief_layer.add_theme_constant_override("margin_top", int(m))
 	debrief_layer.add_theme_constant_override("margin_bottom", int(m + reserve))
-	panel_box.visible = not wide   # the notes would sit under the board
+	panel_box.visible = false   # the board takes the panel's place (its notes would sit under it)
 	debrief_board.use_fit(f)
 	debrief_board.show_table(t)
-
 
 func _on_debrief_next() -> void:
 	NetMission.clear_debrief()
@@ -766,7 +812,7 @@ func _on_launch() -> void:
 	var args := OS.get_cmdline_user_args()
 	if Session.online():
 		if Session.hosting:
-			Session.mission.host_launch(mission_seed(args), MissionScene.MODE_STACK)
+			Session.mission.host_launch(launch_seed(args), MissionScene.MODE_STACK)
 		return
 	MissionScene.solo_launch = {"seed": mission_seed(args), "mode": MissionScene.MODE_STACK,
 		"friendly_fire": bool(settings["friendly_fire"])}
@@ -783,6 +829,28 @@ static func mission_seed(args: PackedStringArray) -> int:
 	var pick := RandomNumberGenerator.new()
 	pick.seed = Time.get_ticks_usec() ^ int(Time.get_unix_time_from_system() * 1000.0)
 	return pick.randi_range(1, 999999)
+
+
+## Host: the seed the hangar chose for the next mission (Session.lobby_seed, which the bots' previews were picked
+## from: W3.2), consumed here so the next hangar rolls a fresh one; mission_seed when none was chosen (no bots shown yet).
+static func launch_seed(args: PackedStringArray) -> int:
+	var s := Session.lobby_seed if Session.lobby_seed > 0 else mission_seed(args)
+	Session.lobby_seed = 0
+	return s
+
+
+## Host, lobby (W3.2): choose the next mission's seed now (lobby_seed; --seed wins) and write each bot's mech, the
+## same BotLoadout.pick the launch makes from that seed, into its crew entry: every machine's bay and crew line show the
+## mech that will deploy. set_bot_fields only sends what changed.
+static func sync_bot_picks(args: PackedStringArray) -> void:
+	if not (Session.online() and Session.hosting and Session.crew_state == "lobby") or Session.bots.is_empty():
+		return
+	if Session.lobby_seed <= 0:
+		Session.lobby_seed = mission_seed(args)
+	for id: int in Session.bots.keys():
+		var e: Dictionary = Session.bots[id]
+		var pick := BotLoadout.pick(Session.lobby_seed, -id, str(e.get("skill", "")))
+		Session.set_bot_fields(id, {"chassis": str(pick["chassis"]), "loadout": pick["loadout"]})
 
 
 func _on_mission_started(_params: Dictionary) -> void:
@@ -849,6 +917,7 @@ func _on_session_ended(_reason: String) -> void:
 
 
 func _on_roster_changed() -> void:
+	sync_bot_picks(OS.get_cmdline_user_args())   # host: a bot seated / re-skilled gets its mech (W3.2)
 	if screen == "hangar" and crew_list != null:
 		_fill_crew()
 	_refresh_stage()
@@ -1081,13 +1150,14 @@ func _fill_crew() -> void:
 		var l := Label.new()
 		var bot := bool(e.get("bot", false))
 		if bot:   # its mech is picked at launch from the mission seed (BotLoadout)
-			l.text = "%d  %s   bot, %s" % [int(e["seat"]), str(e["name"]), str(e.get("skill", NetSession.BOT_SKILL))]
-			l.tooltip_text = "%s head. Picks its own mech and loadout at launch." % MechCatalog.head_name(str(e["head"]))
+			l.text = "%d  %s   bot, %s, %s" % [int(e["seat"]), str(e["name"]), str(e.get("skill", NetSession.BOT_SKILL)),
+				str(MechCatalog.chassis(str(e.get("chassis", NetSession.DEFAULT_CHASSIS)))["name"])]   # the mech it deploys (W3.2)
+			l.tooltip_text = "%s head. Its mech and loadout for the next mission (shown in the bay)." % MechCatalog.head_name(str(e["head"]))
 			l.mouse_filter = Control.MOUSE_FILTER_PASS
 		else:
 			l.text = "%d  %s   %s head, %s%s" % [int(e["seat"]), str(e["name"]), MechCatalog.head_name(str(e["head"])),
 				str(MechCatalog.chassis(str(e["chassis"]))["name"]), "   (you)" if bool(e.get("you", false)) else ""]
-		l.add_theme_font_size_override("font_size", FONT)
+		l.add_theme_font_size_override("font_size", _crew_font)
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		if bot and host_lobby:
 			var row := HBoxContainer.new()
@@ -1096,7 +1166,9 @@ func _fill_crew() -> void:
 			var id := int(e["peer"])
 			var rm := Button.new()
 			rm.name = "RemoveBot%d" % -id
-			rm.text = "Remove"
+			rm.text = "X"   # compact (the crew line keeps its width: name, skill, chassis on one line)
+			rm.tooltip_text = "Remove this bot from the crew."
+			rm.custom_minimum_size = Vector2(40, 0)
 			rm.add_theme_font_size_override("font_size", 16)
 			rm.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 			rm.pressed.connect(func() -> void:
@@ -1206,6 +1278,7 @@ func _text_into(box: Container, t: String, size_: int, col: Color) -> Label:
 	return l
 
 
+var _crew_font := FONT     ## the crew lines' size (16 in the compact 1280x720 hangar: one line each)
 var _section_gap := 10   ## the space above a section head (the two-column hangar uses less)
 
 

@@ -758,7 +758,8 @@ static func plan_bay_span(plan: CityPlan, w: Dictionary, g: Dictionary) -> Vecto
 ## reads the standard span, so no air door moved: one may stand over the widened part (seeds 5, 7, 16), 21 m up, its
 ## recess's floor plate above every plate of the bay (tests/test_door_fit.gd).
 ## Then (W1.6, every road door) a side the tram tunnel squeezed moves out to the tunnel
-## (_cargo_tunnel_side): the 40 m spine's entry bay runs X -26.8 .. +6.9 (was +5.2, 1.3 m inside the jamb line).
+## (_cargo_tunnel_side): the 40 m spine's entry bay runs X -36.8 .. +6.9 (43.7 m; the tunnel side was +5.2, 1.3 m
+## inside the jamb line; the free side -26.8 before 2026-12-03).
 static func plan_entry_span(plan: CityPlan, w: Dictionary, g: Dictionary) -> Vector2:
 	return _cargo_tunnel_side(w, g, _entry_widen(plan, w, g))
 
@@ -1277,39 +1278,70 @@ static func shell_in_bay(q: PackedVector2Array, ix0: float, ix1: float, w_out: f
 	return true
 
 
-## The ENTRY bay (R2.31 shallow rework, 2026-11-28, the user's pick; the crew's spawn room, docs/design/city-spine.md "As
-## built: bulkhead doors"): its slots (ENTRY_SLOTS) line its back wall and its free-side wall and leave the floor between
-## them and the door open, so a pilot steers out round idle mechs in the other slots through gaps of at least slot_gap()
-## (tests/test_bay_walkout.gd). Wider than the standard bay on the side away from the tram tunnel (plan_entry_span), a
-## little deeper; the wave-gate and exit bays keep BAY_MIN_W x BAY_DEPTH.
-const ENTRY_BAY_W := 32.0                      ## m: the entry bay's interior width (from its tram-side wall to the free side)
+## The ENTRY bay (R2.31 shallow rework, 2026-11-28, the user's pick; widened 2026-12-03 to seat four, the user's
+## decision; the crew's spawn room, docs/design/city-spine.md "As built: bulkhead doors"): its slots (entry_points) line
+## its back wall (crew 2 and 3: and its free-side wall) and leave the floor between them and the door open, so a pilot
+## steers out round idle mechs in EVERY other slot through gaps of at least slot_gap() (tests/test_bay_walkout.gd).
+## Wider than the standard bay on the side away from the tram tunnel (plan_entry_span), a little deeper; the wave-gate
+## and exit bays keep BAY_MIN_W x BAY_DEPTH.
+const ENTRY_BAY_W := 42.0                      ## m: the entry bay's interior width (from its tram-side wall to the free side; 43.7 m on the 40 m spine, its tunnel side on the tunnel's plate: X -36.8 .. +6.9; was 32)
 const ENTRY_BAY_DEPTH := 30.0                  ## m from the door plane to the entry bay's back wall (inner face)
-## The entry bay's stand points for 2..4 mechs, in seat order (nearest the door's centre line first): Vector2(frame X, m
-## from mid-door, + toward the tram tunnel; depth, m behind the door plane), laid out on the 40 m spine's entry bay (X
-## -26.8 .. +6.9 inside, the tunnel side at +X, the 13 m cargo door's clear half 6.5, throat half 7.0) for the widest
-## shell (2026-11-30, the tight shell: searched by a maximin route grid over the shells, kept as numbers; the old
-## capsule-sized table overlapped shells and walls): the first against the tunnel-side wall at the back, the next along the
-## back wall, the rest along the free-side wall; the floor in front of them clear to the door. Shells >= 0.66 m apart and
-## >= 0.38 m off the walls; every way out keeps >= slot_gap() past idle shells in all the other slots, except crew 4's
-## seat 2 (the free side's back), boxed in when seats 1 AND 3 both stay idle (it gets out past any one of them, or past
-## seats 0 + 1 / 0 + 3): four widest shells and four such ways out do not fit the 32 x 30 bay (a ~42 m wide one holds
-## them). A bay pushed the other way mirrors them.
+const ENTRY_DEEPEST := 25.0                    ## m: no entry slot stands deeper behind the door (R2.31: nobody starts more than 25 m back)
+## The entry bay's stand points for 2 and 3 mechs, in seat order (nearest the door's centre line first): Vector2(frame X,
+## m from mid-door, + toward the tram tunnel; depth, m behind the door plane), laid out on the 40 m spine's entry bay (X
+## -26.8 .. +6.9 then; the tunnel side at +X, the 13 m cargo door's clear half 6.5, throat half 7.0) for the widest shell
+## (2026-11-30, the tight shell: searched by a maximin route grid over the shells, kept as numbers): the first at the back
+## by the door's centre line, the next along the back wall, crew 3's last on the free-side wall; the floor in front of
+## them clear to the door. Shells >= 1.29 m apart and >= 0.38 m off the walls; every way out keeps >= slot_gap() past idle
+## shells in all the other slots (the widest way: crew 2 6.4 m a side, crew 3 5.4). Crew 2's first seat moved back to the
+## centre line 2026-12-03 (was (1.1, 21.1): seat 1's way out squeezed between its shell's nose and the throat's corner,
+## 5.35 m a side; the same search in the widened bay). Crew 4: entry_row. A bay pushed the other way
+## mirrors them.
 const ENTRY_SLOTS := {
-	2: [Vector2(1.1, 21.1), Vector2(-15.0, 18.0)],
+	2: [Vector2(-0.9, 24.1), Vector2(-15.0, 18.0)],
 	3: [Vector2(1.0, 22.4), Vector2(-12.0, 23.4), Vector2(-20.0, 13.0)],
-	4: [Vector2(1.4, 22.7), Vector2(-9.4, 24.3), Vector2(-20.4, 22.2), Vector2(-21.2, 11.6)],
 }
 ## The most each crew size's entry slots turn towards mid-door (rad): SLOT_TURN for 2 and 3; crew 4 faces straight out
-## (four shells turned 20-30 deg do not fit the bay apart: each side seat's corners swing 1-2 m wider).
+## (four shells abreast along the back wall leave no room to turn: each turned shell's corners swing 1-2 m wider).
 const ENTRY_TURN := {2: SLOT_TURN, 3: SLOT_TURN, 4: 0.0}
+
+
+## The entry bay's stand points for n (2..4) mechs in ENTRY_SLOTS' coordinates (+X toward the tight side, the tram
+## tunnel's): ENTRY_SLOTS[n] for 2 and 3, entry_row for 4 ([] when the row does not fit). `ix0` / `ix1` / `depth`: the bay's
+## interior (door frame X, unflipped) as slot_layout's.
+static func entry_points(ix0: float, ix1: float, depth: float, n: int) -> Array:
+	if n == 4:
+		var flip := -1.0 if ix1 > -ix0 else 1.0
+		return entry_row(ix1 if flip > 0.0 else -ix0, ix0 if flip > 0.0 else -ix1, depth, 4)
+	return ENTRY_SLOTS.get(n, [])
+
+
+## Crew 4 (2026-12-03): n widest shells abreast along the back wall, facing straight out, from the tight wall (`tight`,
+## the tram tunnel's side, ENTRY_SLOTS' +X) toward the free side (`free`): every size from CrewBody. The row stands
+## SLOT_CLEAR + ROW_SLACK off the back wall (each shell's back, CrewBody.widest_back) but never deeper than ENTRY_DEEPEST
+## (25 m behind the door in the 30 m bay: 0.86 m off the back wall), the end shells SLOT_CLEAR off the
+## side walls, the bay's spare width shared evenly between the shells (>= SHELL_GAP; [] when the bay is narrower). Each
+## walks straight out of the row into the open floor in front of it (15 m deep in the 30 m bay) and along it to the door,
+## past the noses of the idle row: its way between two neighbours is its own width plus both gaps (0.95 m each in the
+## 43.7 m bay: >= slot_gap() past every idle seat).
+static func entry_row(tight: float, free: float, depth: float, n: int = 4) -> Array:
+	var hw := CrewBody.widest_half_width()
+	var gap := ((tight - free) - 2.0 * SLOT_CLEAR - 2.0 * hw * n) / float(maxi(n - 1, 1))
+	if gap < SHELL_GAP - 1e-3:
+		return []
+	var z := minf(depth - SLOT_CLEAR - CrewBody.widest_back() - ROW_SLACK, ENTRY_DEEPEST)
+	var out := []
+	for i in n:
+		out.append(Vector2(tight - SLOT_CLEAR - hw - i * (2.0 * hw + gap), z))
+	return out
 
 
 ## Where n (1..4) mechs stand in a bay of interior ix0..ix1 (door frame X, mid-gate 0) and `depth` m deep behind a door
 ## of clear half `half` and throat half `w_out` (MissionGateDoor), facing out, in seat order: [{x, depth, aim}] (aim: the
 ## frame-X point on the door plane the slot faces, NAN = straight ahead). A lone mech: on the door's centre line (as near as
-## the bay allows) in the front row (bay_rows()[0]), straight out. Two to four: ENTRY_SLOTS (mirrored when the bay is
-## pushed to -X instead), each facing mid-door, at most ENTRY_TURN[n] off straight out; grid_layout when one's shell does
-## not stand inside the bay (shell_in_bay). Plan data only (tests read it, no scene).
+## the bay allows) in the front row (bay_rows()[0]), straight out. Two to four: entry_points (mirrored when the bay is
+## pushed to -X instead), each facing mid-door, at most ENTRY_TURN[n] off straight out; grid_layout when they do not fit
+## or one's shell does not stand inside the bay (shell_in_bay). Plan data only (tests read it, no scene).
 static func slot_layout(ix0: float, ix1: float, half: float, w_out: float, n: int, depth: float = MissionGateDoor.BAY_DEPTH) -> Array:
 	n = clampi(n, 1, 4)
 	var lo := ix0 + SLOT_CLEAR + slot_r()
@@ -1318,8 +1350,11 @@ static func slot_layout(ix0: float, ix1: float, half: float, w_out: float, n: in
 		return [_slot(Vector2(clampf(0.0, lo, hi), bay_rows()[0]), ix0, ix1, half, w_out)]
 	var flip := -1.0 if ix1 > -ix0 else 1.0       # the tight (tunnel) side is the one nearer mid-door
 	var cap := float(ENTRY_TURN[n])
+	var pts := entry_points(ix0, ix1, depth, n)
+	if pts.size() != n:
+		return grid_layout(ix0, ix1, half, w_out, n, depth)
 	var out := []
-	for p: Vector2 in ENTRY_SLOTS[n]:
+	for p: Vector2 in pts:
 		var x := p.x * flip
 		var turn := clampf(atan2(-x, p.y), -cap, cap)
 		var sl := {"x": x, "depth": p.y, "aim": NAN if absf(turn) < 1e-6 else x + tan(turn) * p.y}
@@ -1350,7 +1385,7 @@ static func _door_walls(ix0: float, ix1: float, half: float, w_out: float, z_to:
 	return segs
 
 
-## THE GRID (the exit bay's slots, facing in; slot_layout's fallback when ENTRY_SLOTS do not fit a bay): two columns
+## THE GRID (the exit bay's slots, facing in; slot_layout's fallback when entry_points do not fit a bay): two columns
 ## bay_columns() apart as close to the door's centre line as the bay's walls allow (each straight shell SLOT_CLEAR inside
 ## them: shell_in_bay), rows bay_rows() (front row first; a lone mech in the front row nearest the centre line; an odd last
 ## one in the -X column): two shells abreast or in line keep SHELL_GAP, either way round. Every slot walking out along its
@@ -1466,7 +1501,7 @@ static func _seg_dist(a: Vector2, b: Vector2, c: Vector2, d: Vector2) -> float:
 
 ## Stand points for n (1..4) mechs inside door `id`'s bay, in seat order, 0.3 m above the floor (on the ring circle),
 ## each holding the widest shell (CrewBody). `facing_out`: facing out through the door into the map (the entry spawn):
-## slot_layout (a lone mech on the centre line in the front row; 2..4 ENTRY_SLOTS, each facing a point in the doorway, its
+## slot_layout (a lone mech on the centre line in the front row; 2..4 entry_points, each facing a point in the doorway, its
 ## way out clear of the door and of idle shells in the other slots); else facing in, away from the door (the exit bay):
 ## grid_layout (two columns bay_columns() apart, rows bay_rows()). Global in the tree, district-local otherwise (as
 ## source_bay). [] for an id without a bay. A lift: its car (_car_slots). (CityStack.entry_bay_slots: the entry bay's.)
@@ -1494,10 +1529,11 @@ func bay_slots(id: Variant, n: int, facing_out: bool = true) -> Array[Transform3
 	return out
 
 
-## m between a lift car of half width `car_half`'s two stand columns: bay_columns() (two widest shells abreast) when the
-## car is that wide, else as far apart as its side walls allow (each shell SLOT_CLEAR inside them).
+## m between a lift car of half width `car_half`'s two stand columns: bay_columns() + ROW_SLACK (two widest shells abreast;
+## the slack: the deck's curve across a car beside the spine tilts the two slots 1 cm together) when the car is that wide,
+## else as far apart as its side walls allow (each shell SLOT_CLEAR inside them).
 static func car_columns(car_half: float) -> float:
-	return clampf(2.0 * (car_half - SLOT_CLEAR - CrewBody.widest_half_width()), 0.0, bay_columns())
+	return clampf(2.0 * (car_half - SLOT_CLEAR - CrewBody.widest_half_width()), 0.0, bay_columns() + ROW_SLACK)
 
 
 ## m behind the door plane of a lift car's two stand rows (car back wall `car_back`): the front row's shell SLOT_CLEAR
@@ -1512,9 +1548,9 @@ static func car_rows(car_back: float) -> Array[float]:
 
 
 ## bay_slots for a lift car: two columns car_columns() apart, rows car_rows() behind the door plane, 0.3 m above the
-## floor; [] without a car. Every shell stands inside the car, but a car (16 x 18.5 m at most) holds one widest shell
-## clear of the rest: two abreast need 21.2 m, two in line 19.5 m, so 2..4 widest mechs in a car overlap (the slots
-## still give each its own spot).
+## floor (seat order front row -X, +X, back row -X, +X); [] without a car. The full car (MissionLiftDoor.CAR_HALF x
+## CAR_BACK, 22 x 22 m, 2026-12-03) holds four widest shells clear of each other (SHELL_GAP) and of its walls
+## (SLOT_CLEAR): tests/test_mission_world.gd. A smaller car (car_fit; none in section seeds 1..200) squeezes them.
 func _car_slots(lift: MissionLiftDoor, n: int, facing_out: bool) -> Array[Transform3D]:
 	var out: Array[Transform3D] = []
 	if not is_instance_valid(lift) or not lift.has_car:
@@ -1734,8 +1770,8 @@ func source_point(id: Variant) -> Dictionary:
 ##   x, s and origin are the bay's centre, door / frame the door's).
 ## A LIFT source answers too (R2.22: its car, docs/design/city-ramps-and-stack.md section 9 "Lift cars"), with the same keys
 ## and the same frame convention (origin on the door plane, the core's face, at floor mid-door; +Z out of the car): h is
-## the floor's height over the deck road (the plaza's curb), half_width / width the car's usable width (its side walls'
-## MARGIN off), depth_from .. depth_to its usable depth (MissionLiftDoor.USE_FROM .. car_back - BACK_MARGIN), edge "",
+## the floor's height over the deck road (the plaza's curb), half_width / width the width enemy loads stage across
+## (MissionLiftDoor.STAGE_HALF less MARGIN: 14 m of the 22 m car), depth_from .. depth_to its usable depth (MissionLiftDoor.USE_FROM .. car_back - BACK_MARGIN), edge "",
 ## offset 0; plus `kind` "lift" and `bay_depth` (the back wall's inner face). {ok = false} for a lift whose core holds no
 ## car (none in section seeds 1..200).
 func source_bay(id: Variant) -> Dictionary:
@@ -1775,7 +1811,7 @@ func _car_bay(id: Variant, lift: MissionLiftDoor) -> Dictionary:
 	var c := lift.arc(0.0, (d_from + d_to) * 0.5)
 	var ex := lift.arc(0.0, -EXIT)
 	var frame := to_space * lift.transform
-	var hw := lift.car_half - MissionLiftDoor.MARGIN
+	var hw := minf(lift.car_half, MissionLiftDoor.STAGE_HALF) - MissionLiftDoor.MARGIN     # the staging width (STAGE_HALF), not the whole car
 	return {"ok": true, "kind": "lift", "deck": int((_sources[id] as Dictionary).get("deck", 0)), "frame": frame,
 			"center": to_space * geo.g_point(c.x, c.y, CityPlan.CURB_H), "x": c.x, "s": c.y, "h": CityPlan.CURB_H, "origin": c,
 			"out": lift.arc_in, "facing": frame.basis.z.normalized(), "exit": to_space * geo.g_point(ex.x, ex.y, CityPlan.CURB_H),

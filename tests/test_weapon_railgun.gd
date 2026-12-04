@@ -4,7 +4,7 @@ extends TestCase
 ## damage with no falloff at 50 and 350 m and nothing past 400 m; pierces three targets in a line (200 / 150 / 112.5),
 ## each hit once, a fourth untouched; stops at a wall; knockback Δv 14 (a light target flies and staggers, a mech-class
 ## one staggers); determinism (same record -> same hits at any frame step and when started late); the trail hangs
-## stats.trail s after the slug stops, then the node is freed; the charge glow grows in steps; one railgun per mech;
+## stats.trail s after the slug stops, then the node is freed; the charge glow grows in steps; two railguns on one mech each charge, glow, fire and spend ammo on their own;
 ## the weapon_range lab fires it in "single" and "hold". AMMO: 18 rounds (27 with the ammo bin), one spent per slug,
 ## none on a cancelled charge; dry, no charge starts (no glow, no cancel heat) and the rack's UNUSABLE rule deselects the
 ## slot (hold EMPTY) until WeaponRack.refill_ammo (a supply depot's core) loads it again; slots() carries the count.
@@ -27,7 +27,7 @@ func setup() -> void:
 	await _wall()
 	_knockback()
 	_determinism()
-	_one_per_mech()
+	await _two_railguns()
 	_ammo()
 	await _rack_ammo()
 	await _lab()
@@ -324,14 +324,61 @@ func _determinism() -> void:
 			near(float(r[i]["damage"]), float(base[i]["damage"]), 0.0001, "hit %d same damage (%s)" % [i, tag])
 
 
-func _one_per_mech() -> void:
+## No combining (user 2026-12-03): two railguns survive sanitize_loadout, and on one rack each charges (its own glow),
+## fires its own slug (distinct shot keys) and draws its own ammo.
+func _two_railguns() -> void:
 	var l := MechCatalog.sanitize_loadout("strider", {"shoulder_l": "railgun", "shoulder_r": "railgun", "back": "mortar"})
-	var n := 0
-	for k: String in l:
-		if str(l[k]) == "railgun":
-			n += 1
-	eq(n, 1, "sanitize_loadout keeps one railgun (%s)" % str(l))
-	eq(str(l["shoulder_l"]), "railgun", "the first one stays")
+	eq(str(l["shoulder_l"]) + str(l["shoulder_r"]), "railgunrailgun", "sanitize_loadout keeps both railguns (%s)" % str(l))
+	var world := CombatWorld.new()
+	world.use_physics = false
+	add_child(world)
+	var model := MechModel.new()
+	add_child(model)
+	model.configure("chicken", "strider", {"shoulder_l": "railgun", "shoulder_r": "railgun"})
+	var mech := MechController.new()
+	var rack := WeaponRack.new()
+	rack.auto_step = false
+	rack.manual_aim = true
+	add_child(rack)
+	rack.bind(world, mech, model, null, "tworail", 1)
+	rack.aim_point = Vector3(0, 3, -60)
+	await frames(2)
+	var a := rack.hardpoints.find("shoulder_l")
+	var b := rack.hardpoints.find("shoulder_r")
+	if not check(a >= 0 and b >= 0, "the rack has both shoulders"):
+		return
+	eq(rack.weapons[a] + rack.weapons[b], "railgunrailgun", "both shoulder slots hold a railgun")
+	check(rack._glows[a] != null and rack._glows[b] != null and rack._glows[a] != rack._glows[b], "each railgun has its own charge glow")
+	check(rack.mounts[a] != rack.mounts[b], "each railgun has its own mount")
+	rack.enabled[a] = true
+	rack.enabled[b] = true
+	var hps := {}
+	var slugs_seen := 0
+	var both_charging := false
+	rack.set_trigger(true)
+	var dt := 1.0 / 60.0
+	for i in int(1.5 / dt):
+		rack.step(dt)
+		world.advance(dt)
+		both_charging = both_charging or (rack.mounts[a].charge > 0.0 and rack.mounts[b].charge > 0.0 \
+			and (rack._glows[a] as ChargeGlow).frac > 0.0 and (rack._glows[b] as ChargeGlow).frac > 0.0)
+		slugs_seen = maxi(slugs_seen, _slugs(world).size())
+		for e: Variant in _slugs(world):
+			hps[str((e as RailSlug).record["hardpoint"])] = true
+	rack.set_trigger(false)
+	rack.step(dt)
+	check(both_charging, "both railguns charge at once, both glows lit")
+	eq(slugs_seen, 2, "two slugs in flight (%d)" % slugs_seen)
+	check(hps.has("shoulder_l") and hps.has("shoulder_r"), "one slug from each shoulder (%s)" % str(hps.keys()))
+	eq(int(rack.mounts[a].ammo), int(st["ammo"]) - 1, "the left railgun spent one round")
+	eq(int(rack.mounts[b].ammo), int(st["ammo"]) - 1, "the right railgun spent one round")
+	rack.mounts[a].ammo = 0
+	check(int(rack.mounts[b].ammo) == int(st["ammo"]) - 1, "emptying one leaves the other's ammo")
+	rack.queue_free()
+	model.queue_free()
+	world.queue_free()
+	mech.free()
+	await frames(1)
 
 
 func _ammo() -> void:

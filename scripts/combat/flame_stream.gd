@@ -5,11 +5,13 @@ extends CombatEffect
 ## INVISIBLE: the look is one LowPolyFlame.Stream per firing mount (FlamerFx), never a mesh per chunk.
 ##
 ## FLIGHT: straight along the record's aim thrown off inside the stats.spread cone by the shot generator
-## (Combat.shot_rng), at stats.speed: position = origin + dir × speed × e, a pure function of flight time e. Its hit
-## radius grows with distance, HIT_R0 at the muzzle to HIT_R1 at the end (wide and forgiving, a real cone), so a target
-## 1.5 m off the axis at 30 m is still licked by part of the stream. REACH is the flame's FRONT: the chunk's centre stops
-## HIT_R1 short of stats.range, so its sphere reaches exactly stats.range (a target whose surface is inside 45 m burns,
-## one standing at 48 m doesn't).
+## (Combat.shot_rng), at stats.speed: position = origin + dir × speed × e, a pure function of flight time e.
+## JET WIDTH (W3.1, 2026-12-03: a concentrated jet): the hit radius at d m is `jet_radius(stats, d)`, the visible flame's
+## tongue half-width there: FlamerFx sizes its LowPolyFlame.Stream from the same stats (width = stats.size, length =
+## stats.range, sideways drift = tan(stats.spread)), so the flame's visible edge at any distance (cone + tongue) is the hit
+## volume's edge (`jet_edge`: cone + radius). REACH is the flame's FRONT: the chunk's centre stops jet_radius(range) short
+## of stats.range, so its sphere reaches exactly stats.range (a target whose surface is inside 58 m burns, one standing
+## at 61 m doesn't).
 ## SWEEP: chords on a fixed grid of STEP s of flight time (the last one ends at range), each tested with the radius at
 ## its far end, so the hits are the same at any frame rate and when a record arrives late (fast-forward). Each chord is
 ## also reported to CombatWorld.life_sweep (clipped where the chunk was spent, r = that far-end radius), so the stream
@@ -19,15 +21,19 @@ extends CombatEffect
 ## spent. World geometry and city props stop it without effect (no impulse: the flamer pushes nothing), including a
 ## target just behind cover that the fat chunk would otherwise touch through the wall (`_behind_cover`).
 
-const STEP := 1.0 / 30.0       ## s of flight per swept chord (1.07 m at 32 m/s)
-const HIT_R0 := 0.3            ## m: hit radius at the muzzle ...
-const HIT_R1 := 1.8            ## ... growing linearly to this at full reach
+const STEP := 1.0 / 30.0       ## s of flight per swept chord (1.5 m at 45 m/s)
+## The tongue mesh's widest radius at unit scale (LowPolyFlame.tongue: the lathe's 0.35) and the Stream's tongue size
+## profile along its length p (LowPolyFlame.Stream._pose: g = max(sin(PI * p^0.55) * jitter, 0.12) × width, jitter mean
+## 1.0). Mirrored here so the hit volume reads the look's numbers; test_flame_stream checks the drawn tongues against it.
+const TONGUE_HALF := 0.35
+const PROFILE_POW := 0.55
+const PROFILE_MIN := 0.12
 
 var origin := Vector3.ZERO
 var dir := Vector3.FORWARD     ## after spread
-var speed := 32.0
-var reach := 45.0              ## stats.range: how far the front of the chunk gets
-var travel := 43.2             ## how far its centre gets (reach - HIT_R1)
+var speed := 45.0
+var reach := 58.0              ## stats.range: how far the front of the chunk gets
+var travel := 57.95            ## how far its centre gets (reach - jet_radius(reach))
 var max_time := 1.0            ## flight time to reach
 var elapsed := 0.0             ## flight time reached so far
 var end_time := -1.0           ## flight time it was spent (hit something or reached range); -1 while flying
@@ -46,9 +52,9 @@ func start(w: CombatWorld, rec: Dictionary, st: Dictionary) -> void:
 	origin = rec["origin"]
 	var rng := Combat.shot_rng(w.mission_seed, str(rec["shooter"]), str(rec["hardpoint"]), int(rec["shot_index"]))
 	dir = Combat.spread_dir(rec["dir"], float(rec.get("spread", 0.0)), rng)
-	speed = maxf(float(st.get("speed", 32.0)), 0.1)
-	reach = maxf(float(st.get("range", 45.0)), 0.1)
-	travel = maxf(reach - HIT_R1, reach * 0.5)
+	speed = maxf(float(st.get("speed", 45.0)), 0.1)
+	reach = maxf(float(st.get("range", 58.0)), 0.1)
+	travel = maxf(reach - jet_radius(st, reach), reach * 0.5)
 	max_time = travel / speed
 
 
@@ -56,9 +62,26 @@ func flight_pos(e: float) -> Vector3:
 	return origin + dir * speed * e
 
 
+## The jet's width (m): the Stream's tongue width, stats.size.
+static func jet_width(st: Dictionary) -> float:
+	return maxf(float(st.get("size", 1.2)), 0.01)
+
+
+## The jet's radius `d` m from the muzzle: the visible tongues' (mean) half-width there, the chunk's hit radius.
+static func jet_radius(st: Dictionary, d: float) -> float:
+	var p := clampf(d / maxf(float(st.get("range", 58.0)), 0.1), 0.0, 1.0)
+	return TONGUE_HALF * jet_width(st) * maxf(sin(PI * pow(p, PROFILE_POW)), PROFILE_MIN)
+
+
+## The jet's outer edge `d` m from the muzzle, off its axis: the stats.spread cone plus the radius. The visible flame's
+## edge (tongue drift + tongue half-width) is the same number.
+static func jet_edge(st: Dictionary, d: float) -> float:
+	return tan(deg_to_rad(float(st.get("spread", 0.0)))) * d + jet_radius(st, d)
+
+
 ## Hit radius with the centre `d` m from the muzzle.
 func hit_radius(d: float) -> float:
-	return lerpf(HIT_R0, HIT_R1, clampf(d / travel, 0.0, 1.0))
+	return jet_radius(stats, d)
 
 
 func advance_to(now: float) -> void:

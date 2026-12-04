@@ -833,13 +833,46 @@ func _guard_holes() -> void:
 	if k < 0 or k >= planner.cuts.size():
 		return
 	_veto_inputs(k)
-	if mech.thrust_input:
-		var up := mech.up()
-		var ahead := mech.global_position + _flat(mech.velocity, up)
-		var a := _arc_on(k, ahead)
-		if planner.in_cut(k, Vector2(float(a["x"]), float(a["s"])), veto_grow):
-			mech.thrust_input = false
-			hop_vetoes += 1
+	var cuts: Array = planner.cuts[k]
+	if cuts.is_empty():
+		return
+	var up := mech.up()
+	var ax := _axes(k)
+	var a := _arc_on(k, mech.global_position)
+	var p := Vector2(float(a["x"]), float(a["s"]))
+	var vel_w := _flat(mech.velocity, up)
+	var v2 := Vector2(vel_w.dot(ax[0]), vel_w.dot(ax[1]))
+	var spd := v2.length()
+	var b := mech.global_transform.basis
+	var mi := mech.move_input
+	var mw := b.x * mi.x - b.z * mi.y
+	var m2 := Vector2(mw.dot(ax[0]), mw.dot(ax[1]))
+	if m2.length_squared() > 1e-4:
+		m2 = m2.normalized()
+	for r: Rect2 in cuts:
+		var g := r.grow(veto_grow)
+		var q := Vector2(clampf(p.x, r.position.x, r.end.x), clampf(p.y, r.position.y, r.end.y))
+		var n := p - q
+		if n.length_squared() < 1e-4:
+			n = p - r.get_center()
+		n = n.normalized()
+		if mech.thrust_input:
+			var hop_end := p + v2
+			var move_end := p + m2 * VETO_AHEAD
+			if g.has_point(p) or g.has_point(hop_end) or BotRoutePlanner.seg_hits(p, hop_end, g) \
+					or (m2.length_squared() > 1e-4 and (g.has_point(move_end) or BotRoutePlanner.seg_hits(p, move_end, g))):
+				mech.thrust_input = false
+				hop_vetoes += 1
+		# Momentum carry (sprint / dodge): brake away from a floor cut only when already in its margin or 0.25 s from its lip.
+		var lip := r.grow(walk_r)
+		var brake_end := p + v2 * 0.25
+		if (g.has_point(p) and v2.dot(n) < -1.0) \
+				or (spd > 6.0 and v2.dot(n) < -4.0 and (lip.has_point(brake_end) or BotRoutePlanner.seg_hits(p, brake_end, lip))):
+			mech.running = false
+			if m2.dot(n) < 0.35:
+				var out_w := _flat(ax[0] * n.x + ax[1] * n.y, up).normalized()
+				mech.move_input = Vector2(out_w.dot(b.x), -out_w.dot(b.z)).limit_length(1.0)
+				break
 
 
 func _step(dt: float) -> void:
@@ -2534,22 +2567,28 @@ func _veto(k: int, dir: Vector3) -> Vector3:
 		return dir
 	d2 = d2.normalized()
 	var changed := false
-	for r: Rect2 in planner.cuts[k] + _solids(k) + (_avoid.get(k, []) as Array) + _ramp_keepout(k):
-		var g := r.grow(veto_grow)
-		var ahead := p + d2 * VETO_AHEAD
-		if not (g.has_point(ahead) or g.has_point(p) or BotRoutePlanner.seg_hits(p, ahead, g)):
-			continue
-		var q := Vector2(clampf(p.x, r.position.x, r.end.x), clampf(p.y, r.position.y, r.end.y))
-		var n := p - q
-		if n.length_squared() < 1e-4:
-			n = p - r.get_center()
-		n = n.normalized()
-		var into := d2.dot(n)
-		if into < 0.0:
-			d2 -= n * into
-			if d2.length() < 0.25:
-				d2 = n * 0.6
-			changed = true
+	var soft: Array = _solids(k) + (_avoid.get(k, []) as Array) + _ramp_keepout(k)
+	for pass_cuts in [false, true]:
+		var list: Array = planner.cuts[k] if pass_cuts else soft
+		for r: Rect2 in list:
+			var g := r.grow(veto_grow)
+			var ahead := p + d2 * VETO_AHEAD
+			if not (g.has_point(ahead) or g.has_point(p) or BotRoutePlanner.seg_hits(p, ahead, g)):
+				continue
+			var q := Vector2(clampf(p.x, r.position.x, r.end.x), clampf(p.y, r.position.y, r.end.y))
+			var n := p - q
+			if n.length_squared() < 1e-4:
+				n = p - r.get_center()
+			n = n.normalized()
+			var into := d2.dot(n)
+			if pass_cuts and g.has_point(p) and into < 0.35:
+				d2 = (d2 + n * (0.5 - into)).normalized()
+				changed = true
+			elif into < 0.0:
+				d2 -= n * into
+				if d2.length() < 0.25:
+					d2 = n * 0.6
+				changed = true
 	if not changed:
 		return dir
 	return _flat(ax[0] * d2.x + ax[1] * d2.y, body_mech.up()).normalized() * mag

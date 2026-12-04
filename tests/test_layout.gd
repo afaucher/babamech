@@ -109,6 +109,7 @@ func _loading(sz: Vector2i) -> void:
 ## The mech HUD (demo data): its root fills the screen, the status corner and every weapon row are fully on screen,
 ## sized as designed, and the two corners don't overlap; the crew panel's three demo cards sit above the status panel.
 func _hud(sz: Vector2i) -> void:
+	await _help_line(sz)
 	var hud := MechHud.new()
 	hud.demo = true
 	add_child(hud)
@@ -289,6 +290,25 @@ func _hud_wasp(sz: Vector2i) -> void:
 	await frames(1)
 
 
+## W1.10a: the mission's top-centre help line (MissionScene.style_help, its longest text, the Wasp's): fully on screen at
+## this aspect, with its backing, outline and shadow (readable over a bright ceiling).
+func _help_line(sz: Vector2i) -> void:
+	var root := Control.new()
+	add_child(root)
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var l := Label.new()
+	l.text = "LMB fire   RMB zoom   W/S fly   A/D strafe   Shift boost   Space climb  Ctrl descend   C view   1-5 weapons   N new city   Tab mouse   F1 help   Esc menu"
+	root.add_child(l)
+	MissionScene.style_help(l, 12.0)
+	await frames(2)
+	var tag := "help@%dx%d" % [sz.x, sz.y]
+	lc.on_screen(l, tag + " help line", Vector2(400, 20), 1.0)
+	check(l.get_theme_constant("outline_size") >= 4 and l.get_theme_color("font_shadow_color").a > 0.3 \
+		and l.get_theme_stylebox("normal") is StyleBoxFlat, tag + ": outline, shadow and backing")
+	root.queue_free()
+	await frames(1)
+
+
 ## The mech HUD for a Bulwark pilot (demo_chassis "bulwark"): four weapon rows keyed 1-4, every row on screen and clear
 ## of the status corner, the drone row keyed by its own slot (4) with its hint, the diagram drawing the Bulwark (its
 ## hardpoints, no Strider shoulder / back zones), every zone inside the status panel.
@@ -332,6 +352,44 @@ func _hud_bulwark(sz: Vector2i) -> void:
 	await frames(1)
 
 
+## The pilot's own mech on screen at rest, as the chase camera frames it (CameraClearance.pose of the chassis' framing,
+## the default pitch, no yaw lag, not zoomed): the 8 corners of its meshes' box projected onto a `canvas`-sized view.
+func _mech_screen_rect(chassis: String, canvas: Vector2) -> Rect2:
+	var vp := SubViewport.new()
+	vp.size = Vector2i(canvas)
+	vp.own_world_3d = true
+	vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	add_child(vp)
+	var m := MechModel.new()
+	m.configure(MechCatalog.HEAD_ORDER[0], chassis, MechCatalog.sanitize_loadout(chassis, {}))
+	vp.add_child(m)
+	var cfg := ChaseCamera.framing_config(chassis)
+	var pose := CameraClearance.pose(cfg, -0.18, 0.0, 0.0, Vector2.ZERO)
+	var cam := Camera3D.new()
+	cam.fov = float(cfg["fov"])
+	cam.keep_aspect = Camera3D.KEEP_HEIGHT
+	vp.add_child(cam)
+	cam.global_transform = Transform3D(Basis.looking_at(pose["view"], Vector3.UP), pose["o"])
+	await frames(1)
+	var box := AABB()
+	var first := true
+	for n: Node in m.find_children("*", "MeshInstance3D", true, false):
+		var mi := n as MeshInstance3D
+		if mi.mesh == null or not mi.is_visible_in_tree():
+			continue
+		var b := mi.global_transform * mi.get_aabb()
+		box = b if first else box.merge(b)
+		first = false
+	var lo := Vector2(INF, INF)
+	var hi := Vector2(-INF, -INF)
+	for k in 8:
+		var p := cam.unproject_position(box.get_endpoint(k))
+		lo = lo.min(p)
+		hi = hi.max(p)
+	vp.queue_free()
+	return Rect2(lo, hi - lo).intersection(Rect2(Vector2.ZERO, canvas))
+
+
 ## Downed / revive (DownedCrew -> MissionHud.downed_source, demo_downed): the downed pilot's centre prompt (with its
 ## hold bar) fully on screen, centred, clear of the objective panel and the bottom corners; the crewmate's line in the
 ## SAME top-right panel, inside its height (flat list and structured panel); the wreck marker inside the screen; still
@@ -345,7 +403,15 @@ func _downed_hud(hud: MechHud, mh: MissionHud, tag: String) -> void:
 	var root := hud.root.get_global_rect()
 	var dr := mh.downed_panel.get_global_rect()
 	near(dr.get_center().x, root.get_center().x, 1.0, t + ": the prompt is centred")
-	check(dr.position.y > root.get_center().y, t + ": the prompt sits under the crosshair")
+	# W1.10b: in the top third, under the zone bar (the centre strips), and clear of the mech on screen for every chassis.
+	check(dr.end.y <= root.position.y + root.size.y * 0.4 and dr.position.y >= mh.zone_panel.get_global_rect().end.y - 0.5,
+		t + ": the prompt sits in the top part, below the zone bar (%s)" % dr)
+	check(not dr.intersects(mh.alert_panel.get_global_rect()) and not dr.intersects(mh.zone_panel.get_global_rect()),
+		t + ": the prompt is clear of the centre strips")
+	for ch: String in MechCatalog.CHASSIS_ORDER:
+		var mr := await _mech_screen_rect(ch, root.size)
+		check(mr.size.x > 10.0 and not dr.intersects(mr), "%s: the prompt is clear of the %s on screen (mech %s, prompt %s)" % [
+			t, ch, mr, dr])
 	check(not dr.intersects(hud.status_panel.get_global_rect()) and not dr.intersects(hud.weapon_panel.get_global_rect()),
 		t + ": the prompt is clear of the bottom corners")
 	check(not dr.intersects(mh.list_panel.get_global_rect()), t + ": the prompt is clear of the objective panel")
@@ -626,6 +692,8 @@ func _picker_specs(fe: FrontEnd, tag: String) -> void:
 			lc.on_screen(card, t + " spec card", Vector2(200, 60), 1.0)
 			check(not card.get_global_rect().intersects(list), t + ": the card is clear of the open list")
 			check(card.get_global_rect().position.x >= fe.left_panel.get_global_rect().end.x, t + ": the card is beside the panel")
+			var mine := fe.local_mech_rect()   # W1.10d: never over this pilot's own mech in the bay
+			check(mine.size.x > 4.0 and not card.get_global_rect().intersects(mine), "%s: the card is clear of your mech (%s vs %s)" % [t, card.get_global_rect(), mine])
 			check(fe.spec_lines.text != "", t + ": the card has specs")
 			check(_card_names(fe, pm.get_item_text(i)), "%s: the card shows the highlighted item (card '%s')" % [t, fe.spec_title.text])
 			_fits(card, t + " card")
@@ -655,7 +723,7 @@ func _card_names(fe: FrontEnd, item: String) -> bool:
 
 
 func _no_scroll(fe: FrontEnd, sz: Vector2i, tag: String) -> void:
-	if not (sz in NO_SCROLL) or (fe.screen == "settings" and not fe.wide()):   # one-column settings (720p) may scroll
+	if not (sz in NO_SCROLL) or not fe.panel_box.visible or (fe.screen == "settings" and not fe.wide()):   # one-column settings (720p) may scroll
 		return
 	var sc := fe.panel_box.get_parent() as ScrollContainer
 	var need := fe.panel_box.get_combined_minimum_size().y
@@ -789,6 +857,8 @@ func _debrief(fe: FrontEnd, left: Control, tag: String) -> void:
 		if fe.panel_box.visible:   # room beside the panel: over the bay
 			check(b.get_global_rect().position.x >= left.get_global_rect().end.x, t + ": the board is right of the menu panel")
 			check(fe.stage.get_global_rect().encloses(b.get_global_rect()), t + ": the board stands over the bay")
+		elif lc.screen(fe).size.x >= 1280.0:   # W1.10c: the board in the panel's place, the whole bay (mechs, clamps) in view
+			check(b.get_global_rect().end.x <= fe.stage.get_global_rect().position.x + 1.0, t + ": the board leaves the bay uncovered")
 		else:   # too narrow beside the panel: across the screen, above the footer
 			check(not b.get_global_rect().intersects(fe.footer.get_global_rect()), t + ": the wide board is clear of the footer")
 		_fits(b, t + " board", true)

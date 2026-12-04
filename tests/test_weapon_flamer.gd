@@ -1,7 +1,8 @@
 extends TestCase
 ## The Flamer (scripts/combat/weapons/flamer.gd, FlameChunk in scripts/combat/flame_stream.gd, FlamerFx, BurnFx;
-## docs/design/weapons.md §3.9): 10 chunks/s at any frame step, 0.6 heat per chunk to the shooter (6/s), reach 45 m (a
-## dummy at 20 and 43 m is hit, at 48 m not), the focused 5° cone (1.5 m off-axis at 30 m is hit, 6 m is not), +2.2 heat and 1.5
+## docs/design/weapons.md §3.9): 10 chunks/s at any frame step, 0.6 heat per chunk to the shooter (6/s), reach 58 m (a
+## dummy at 20 and 56 m is hit, at 61 m not; W3.1 2026-12-03, was 45 m), the concentrated 1.5° jet (1.0 m off-axis at 30 m is
+## hit, 6 m is not), +2.2 heat and 1.5
 ## damage per chunk and no shove, a mech-class dummy under the full stream shuts down in 4..9 s and reboots once the flame
 ## stops, walls block it, determinism (same records -> same hits at any frame step and when started late), one
 ## LowPolyFlame.Stream per firing mount (emitting while firing, gone after), stuck burning tongues above 50% heat only,
@@ -57,7 +58,7 @@ func _cadence() -> void:
 		for i in range(1, recs.size()):
 			ok = ok and absf(float(recs[i]["t"]) - float(recs[i - 1]["t"]) - 0.1) < 1e-6
 		check(ok, "chunks leave exactly 0.1 s apart (dt %.4f, %d chunks)" % [dt, recs.size()])
-		near(float(recs[0]["spread"]), 5.0, 1e-6, "each chunk carries the 5° cone")
+		near(float(recs[0]["spread"]), float(st["spread"]), 1e-6, "each chunk carries the catalog cone")
 
 
 func _shooter_heat() -> void:
@@ -130,7 +131,7 @@ func _flying(w: CombatWorld) -> int:
 
 
 func _reach() -> void:
-	for v: Array in [[20.0, true], [43.0, true], [48.0, false]]:
+	for v: Array in [[20.0, true], [56.0, true], [61.0, false]]:
 		var w := _world()
 		var d := _dummy(w, "d", Vector3(0, 0, -float(v[0])), "static")
 		var hits := _chunks(w, Vector3(0, 1.9, -float(v[0])), 3, 0.0)
@@ -144,12 +145,12 @@ func _reach() -> void:
 
 
 func _cone() -> void:
-	for v: Array in [[1.5, true], [6.0, false]]:
+	for v: Array in [[1.0, true], [6.0, false]]:
 		var w := _world()
 		var d := _dummy(w, "d", Vector3(float(v[0]), 0, -30), "static")
 		var hits := _chunks(w, Vector3(0, 1.9, -30), 60, float(st["spread"]))   # aimed straight down the lane
 		if bool(v[1]):
-			check(hits.size() >= 30, "a dummy 1.5 m off the axis at 30 m takes most of the jet (%d of 60)" % hits.size())
+			check(hits.size() >= 30, "a dummy 1.0 m off the axis at 30 m takes most of the jet (%d of 60)" % hits.size())
 		else:
 			eq(hits.size(), 0, "a dummy 6 m off the axis at 30 m is outside the cone (%d of 60)" % hits.size())
 		d.free()
@@ -282,7 +283,7 @@ func _wall_cap() -> void:
 	if check(fx != null, "the Stream is live in front of the wall"):
 		near(fx.stream.max_length, 8.0, 0.05, "the Stream is capped at the wall (%.2f m)" % fx.stream.max_length)
 	check(past < 0.25, "no tongue shows beyond the wall (worst %.2f m past it)" % past)
-	body.position = Vector3(0, 2, -60)     # out past the 45 m reach
+	body.position = Vector3(0, 2, -60)     # out past the 58 m reach
 	await frames(3)
 	for i in 3:
 		for r in m.update(dt, true, null, w.now, MUZZLE, Vector3(0, 1.9, -12)):
@@ -297,7 +298,7 @@ func _wall_cap() -> void:
 
 func _replay(recs: Array[Dictionary], dt: float, late: float) -> Dictionary:
 	var w := _world()
-	var t := _dummy(w, "rep", Vector3(2.4, 0, -30), "static")
+	var t := _dummy(w, "rep", Vector3(1.6, 0, -30), "static")
 	var out := {}
 	w.hit_landed.connect(func(_t: CombatTarget, h: Hit) -> void: out[h.shot] = h.point)
 	var pending := recs.duplicate()
@@ -370,8 +371,8 @@ func _visual_stream() -> void:
 		check(left.stream.global_position.distance_to(muz) < 1e-4, "it sits at the live muzzle")
 		check((-left.stream.global_basis.y).normalized().dot((Vector3(0, 1.9, -12) - MUZZLE).normalized()) > 0.999,
 			"its -Y points along the aim")
-		near(left.stream.length, 45.0, 1e-6, "it is 45 m long")
-		near(left.stream.spread, tan(deg_to_rad(5.0)), 1e-6, "its spread matches the 5° cone")
+		near(left.stream.length, float(st["range"]), 1e-6, "it is as long as the reach")
+		near(left.stream.spread, tan(deg_to_rad(float(st["spread"]))), 1e-6, "its spread matches the catalog cone")
 	if right != null:
 		check(not right.emitting(), "the right mount stopped emitting after its last chunk")
 	var chunks := _flying(w)
@@ -397,7 +398,7 @@ func _lab() -> void:
 	lab.set_lab_option("mass", "mech")
 	lab.set_lab_option("fire", "hold")
 	lab.set_lab_option("aim", "dummy_25")
-	var d := lab.aim_dummy()     # the 25 m dummy: well inside the 45 m reach
+	var d := lab.aim_dummy()     # the 25 m dummy: well inside the 58 m reach
 	check(lab.mount.built(), "the flamer is built in the lab")
 	var fx := 0
 	for i in 120:

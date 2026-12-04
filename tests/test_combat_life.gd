@@ -199,18 +199,18 @@ func _flamer() -> void:
 	if check(life.sweeps.size() >= 2, "flamer: the chunk calls sweep along its flight (%d)" % life.sweeps.size()):
 		var at := o
 		var gaps := 0
-		var grows := true
+		var follows := true     # W3.1 (2026-12-03): the radius is the jet's profile (FlameChunk.jet_radius), not a linear growth
 		var last_r := 0.0
 		for sw: Array in life.sweeps:
 			if (sw[0] as Vector3).distance_to(at) > 1e-3:
 				gaps += 1
-			if float(sw[2]) < last_r - 1e-6:
-				grows = false
+			if absf(float(sw[2]) - c.hit_radius((sw[1] as Vector3).distance_to(o))) > 1e-4:
+				follows = false
 			last_r = float(sw[2])
 			at = sw[1]
 			eq(int(sw[3]), 1, "flamer: src = the shooter's peer")
 		eq(gaps, 0, "flamer: the chunk's sweeps are contiguous from the muzzle")
-		check(grows, "flamer: the sweep radius grows along the stream")
+		check(follows, "flamer: each sweep has the jet's radius at its far end")
 		near(last_r, c.hit_radius(c.travel), 1e-4, "flamer: the last sweep has the stream's radius at its end")
 		check(at.distance_to(c.flight_pos(c.max_time)) < 1e-3, "flamer: the sweeps reach the end of the stream")
 	await _cleanup([life, w])

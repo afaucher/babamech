@@ -1,7 +1,7 @@
 extends TestCase
 ## VISUAL: the Flamer on the weapon range (run with .\test_runner.ps1 -Visual -TestName test_visual_weapon_flamer). A
 ## side view of the mech holding the flame on the 25 m dummy until it is over half heat: one long focused jet of chunky
-## low-poly fire (one LowPolyFlame.Stream, 45 m reach, 5 deg cone) should reach across and splash on the dummy, with
+## low-poly fire (one LowPolyFlame.Stream, 58 m reach, 1.5 deg cone since W3.1 2026-12-03) should reach across and splash on the dummy, with
 ## burning tongues stuck on it (test_logs/shots/weapon_flamer.png); then a wall goes up ~8 m out and the flame splats
 ## against it (weapon_flamer_wall.png).
 

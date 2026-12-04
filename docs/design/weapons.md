@@ -92,8 +92,8 @@ range over the same cycle; for explosive weapons it counts direct + splash damag
 | `rockets` | Rocket Pod | shoulder | dumb-fire salvo | 26 | 6 rockets 0.1 s apart, 4 s reload (4.6 s cycle) | 45 m/s | 250 m (no falloff) | 3.5° + wobble | 0.4 | 18 dmg / 4 m | **36** (6 salvos) | 6 | 0.2 | 10 / salvo | 2.2 | 57 | 2.5 m |
 | `missiles` | Guided Missiles | shoulder | crosshair-guided | 30 | 3 missiles 0.3 s apart, 5 s reload (5.9 s cycle) | 35 → 55 m/s | 350 m (9 s life) | none | 0.6 | 12 dmg / 5 m | **18** (6 salvos) | 7 | 0.4 | 8 / salvo | 1.4 | 21 | 3.0 m |
 | `mortar` | Back Mortar | back | arcing shell | 80 | 1 per 3.5 s | ballistic (2.0–4.5 s flight) | 30–250 m (min range!) | 0–3 m scatter with range | 4.0 radial + 3.0 lift | 50 dmg / 8 m | **6** (9 with the bin) | 9 | 0.4 | 18 / shell | 5.1 | 37 | 6.0 m |
-| `railgun` | Coil Railgun | shoulder (one per mech) | charged slug | 200 | 1.0 s charge, 4 s cycle | 200 m/s | 400 m (no falloff) | none | **14.0** | – (pierces 3 targets, −25% each) | **18** (27 with the bin) | 14 | 1.0 | 30 / shot (10 on an early release) | 7.5 | 50 (18 rounds: 3600 damage, 72 s held) | 3.5 m |
-| `flamer` | Flamer | side, shoulder | focused flame jet | 1.5 / chunk | 10 chunks /s | 32 m/s | **45 m** (no falloff) | 5° cone | 0 | **+2.2 target heat / chunk** | ∞ | 3 | 1.0 | 0.6 / chunk | 6.0 | 15 (+22 heat/s) | – |
+| `railgun` | Coil Railgun | shoulder | charged slug | 200 | 1.0 s charge, 4 s cycle | 200 m/s | 400 m (no falloff) | none | **14.0** | – (pierces 3 targets, −25% each) | **18** (27 with the bin) | 14 | 1.0 | 30 / shot (10 on an early release) | 7.5 | 50 (18 rounds: 3600 damage, 72 s held) | 3.5 m |
+| `flamer` | Flamer | side, shoulder | concentrated flame jet | 1.5 / chunk | 10 chunks /s | 45 m/s | **58 m** (no falloff) | 1.5° cone | 0 | **+2.2 target heat / chunk** | ∞ | 3 | 1.0 | 0.6 / chunk | 6.0 | 15 (+22 heat/s) | – |
 | `flak` | Flak Cannon | side, shoulder | proximity-fused shell | 6 (strike only) | 1.5 /s | 140 m/s | 220 m (no falloff; air burst at range) | 0.4° fixed | 0.4 (splash 0.4) | 16 dmg / 8 m; **fuse 6 m**, arms at 12 m | **160** | 7 | 0.5 | 2.2 / shell | 3.3 | 32 direct (59 % of the autocannon); 6–24 on a near miss; **vs armour × 0.35**: 11.3 direct (7.56 a shell) | 2.5 m |
 
 Heat check: any one weapon held down sits near the 6 /s cooling line, so a single gun is nearly sustainable; a full
@@ -225,8 +225,10 @@ slowly on its own and is sustainable with the radiator; running while firing is 
   round from world-top, targets 150-250 m either way).
 
 ### 3.8 Coil Railgun (`railgun`)
-- **Role:** the one big shot. Oversized: takes a shoulder, **one per mech** (`max_per_mech`, enforced by
-  `sanitize_loadout`), nearly half the weight budget.
+- **Role:** the one big shot. Oversized: takes a shoulder, nearly half the weight budget. **No per-mech cap**: the
+  old "one per mech" (`max_per_mech`, which `sanitize_loadout` used to enforce by emptying the second shoulder) was
+  removed (user 2026-12-03: two coil guns "combine, leaving a slot empty. Let's just add each weapon. No combining.").
+  Two railguns are two slots, each with its own charge, glow, cycle and 18 rounds; weight still limits the pair.
 - **Fire:** hold 1.0 s to charge; the charge telegraph (`ChargeGlow`) grows in **4 steps** (`charge_steps`: the coils
   light one by one). The slug leaves the moment the charge completes (exact time at any frame step); the 4 s cycle
   includes the next charge. Releasing early cancels and still costs **10 heat** (`cancel_heat`, paid through
@@ -264,10 +266,17 @@ slowly on its own and is sustainable with the radiator; running while firing is 
   heat cap shuts down like a player does. User direction (2026-11-22): still short range, but able to **focus a stream
   of fire onto a target**: a long focused jet, not a wide puff. It stays the shortest-ranged weapon by far (next is the
   laser at 150 m).
-- **Fire:** hold for 10 flame chunks a second in a **5° cone**, **45 m** reach, 32 m/s. Each chunk is a fire record
-  and an invisible `FlameChunk` (`scripts/combat/flame_stream.gd`): straight flight from the record, a hit radius
-  growing from 0.3 m at the muzzle to 1.8 m at full reach (the front of the chunk reaches exactly 45 m), swept on a
-  fixed 1/30 s grid; the first target it meets takes +2.2 heat and 1.5 damage, no knockback; walls and props stop it
+- **Reach and jet (W3.1, user 2026-12-03: "Extend the effective range of the flamethrower a bit more. It should be a
+  more concentrated stream."):** reach 45 -> **58 m** (+29 %; still the shortest-ranged direct weapon: laser 150 m,
+  gatling 200 m), cone 5° -> **1.5°**, chunk speed 32 -> **45 m/s** (the front in 1.29 s, was 1.41 s). DPS and heat per
+  second at point blank are unchanged (same damage, rate, target heat, no falloff). Per target at range (a 1 m sphere
+  aimed at): every chunk lands out to ~45 m (before: ~80 % at 30 m, ~55 % at 43 m), ~75 % at 50 m, ~50 % at 57 m.
+- **Fire:** hold for 10 flame chunks a second in a **1.5° cone**, **58 m** reach, 45 m/s. Each chunk is a fire record
+  and an invisible `FlameChunk` (`scripts/combat/flame_stream.gd`): straight flight from the record, a hit radius that
+  IS the drawn jet's tongue half-width there (`FlameChunk.jet_radius`: 0.35 × `size` 1.2 m × the Stream's tongue
+  profile max(sin(π p^0.55), 0.12), p = d / range: ~0.2 m at the nozzle, 0.42 m at its fattest ~16 m out, 0.34 m at
+  30 m, 0.1 m at 50 m; the hit volume's edge `jet_edge` = tan(spread) × d + that radius, the drawn flame's edge too);
+  the front of the chunk reaches exactly 58 m; swept on a fixed 1/30 s grid; the first target it meets takes +2.2 heat and 1.5 damage, no knockback; walls and props stop it
   (and a target just behind cover is not licked through the wall).
 - **Target heat:** ≈ 22 /s on a target taking the full stream: a mech-class target with cooling 6 at 15 m shuts down
   in about **6.6 s** (measured, `tests/test_weapon_flamer.gd`), a turret faster. Above **50% heat** a target shows a few
@@ -275,11 +284,13 @@ slowly on its own and is sustainable with the radiator; running while firing is 
 - **Look: LOW-POLY FLAME, shared with the thrusters.** One `LowPolyFlame.Stream` per firing mount (`FlamerFx`), the
   game's one flame style: rigid faceted tongues (`LowPolyFlame.tongue()`), three bands (OUTER orange, MID amber, CORE
   white-yellow) with `color_jitter` (5 colour variants, bands overlapping a little: mottled, not striped). Tuned as a
-  jet: length 45 m, speed 32 m/s, spread = tan 5°, 64 tongues 1.5 m wide, so the stream is dense and continuous along
-  its whole length. Each step one `CombatWorld.first_hit` along the aim sets the Stream's `max_length`: tongues
+  jet from the catalog entry the chunks read: length = range 58 m, speed 45 m/s, spread = tan 1.5°, tongues `size` 1.2 m
+  wide (was 1.5), 80 tongues (was 64), so the stream is dense and continuous along its whole length. The tongues bulge
+  ~16 m out and thin toward the end (`LowPolyFlame.Stream`'s fixed profile); a flame that billows at its END needs a
+  profile option there (Mech's `scripts/art/low_poly_flame.gd`). Each step one `CombatWorld.first_hit` along the aim sets the Stream's `max_length`: tongues
   reaching a wall or the target splat against it (squash wide, shrink in rigid steps) instead of flying through. No
   particles, no alpha gradients: a new shape goes into `LowPolyFlame` so thrusters and flamer stay matched.
-- **Limits:** 45 m; no knockback; blocked by any cover. **Shooter heat:** 0.6 a chunk = 6 /s active + 1.0 passive
+- **Limits:** 58 m; no knockback; blocked by any cover. **Shooter heat:** 0.6 a chunk = 6 /s active + 1.0 passive
   ≈ 7 /s against 6 /s cooling, so on its own it barely heats the shooter (open tuning question, §7).
 
 ### 3.10 Flak Cannon (`flak`)
@@ -364,7 +375,7 @@ key again within 0.3 s solos it. **Left mouse held fires every enabled weapon.**
 | mortar | 0.9 | 3.0 | 120 m | 0.5 s | peaks on descent |
 | railgun | 1.0 | 1.5 | 120 m | 1.5 s (ribbon) | 1.5 m |
 | laser (beam width) | 0.35 | 2.86 | 150 m | – | – |
-| flamer (tongues) | 0.25 | 6.0 | 45 m | – | – |
+| flamer (tongues: `size` = tongue width; growth not read, the Stream profile is) | 1.2 | 1.0 | 58 m | – | – |
 | flak (placeholder: the autocannon's shell) | 0.6 | 3.5 | 120 m | 0.3 s | 2.0 m |
 
 - **Trails** are a ribbon of flat quads (4-sided cross-section, no smoothing), unlit, one segment per 0.04 s of
@@ -640,7 +651,7 @@ lab and single-process tests are unchanged). It sends nothing itself: it uses Se
   `scripts/fx/low_poly_flame.gd`.
 - Targets in the lab: `target_dummy.gd`; the player: `player_target.gd`. Lab subject: `weapon_range_lab.gd`.
 - Crew missions: `combat_net.gd` `CombatNet` (fire records / hits / charges across machines, §5.1).
-- Data: `MechCatalog.WEAPONS` / `WEAPON_ORDER` / `WEAPON_STATS`; `sanitize_loadout` honours `max_per_mech`.
+- Data: `MechCatalog.WEAPONS` / `WEAPON_ORDER` / `WEAPON_STATS`; `sanitize_loadout` checks mounts and weight only (no per-mech caps since 2026-12-03: duplicates are kept).
 - Tests: `tests/test_combat*.gd`, `tests/test_weapon_<id>.gd`, `tests/test_weapon_rack.gd`, `tests/test_flame_stream.gd`,
   visual `tests/test_visual_weapon_*.gd` (one per weapon, the range, and the 50 / 100 m readability set).
 
@@ -704,7 +715,7 @@ Round two (2026-11-23), still no hit and no pixel changed (the 37 weapon visual 
 3. **Friendly fire:** answered (user, 2026-11-22): an option, on by default, full damage to teammates (§4.6, built).
    The earlier proposal (no damage, no heat, 25% knockback) is dropped.
 4. **Blocked line of sight:** fire into the obstacle (built) or refuse to fire?
-5. **Railgun one per mech:** OK?
+5. **Railgun one per mech:** answered (user, 2026-12-03): no; no combining, every fitted weapon is its own slot (§3.8).
 6. **Flamer ground fire** (burning patches that keep heating whoever stands in them): later, or never?
 7. **Projectile speeds:** is 100 m in 1.2–2.2 s the right "slow"? Speeds are the first thing to tune in the lab.
 8. **Missile guidance and line of sight:** does guidance need line of sight from the launcher to the aim point?

@@ -19,12 +19,22 @@ extends Node3D
 const W := CityDims.LIFT_DOOR_W            ## the doorway's clear width (two leaves of W / 2; 11.5 m, an alias: CityDims owns it)
 const H := CityBuildings.LIFT_DOOR_H       ## its clear height (13 m)
 const WALL := CityBuildings.LIFT_WALL      ## the core's front wall at the doorway (the leaves run in it)
-const CAR_HALF := 8.0        ## m: half the car's interior width (14 m usable after MARGIN; two Bulwark capsules, 7.2 m, abreast)
-const CAR_BACK := 18.5       ## m from the door plane to the car's back wall (inner face)
+## The car's size (2026-12-03, the user's decision: was 16 x 18.5 m, one widest shell clear): four widest crew shells
+## (CrewBody), two abreast in two rows, each SLOT_CLEAR off the walls and SHELL_GAP apart (MissionWorld.car_columns /
+## car_rows: 21.2 m abreast, 20.6 m deep needed). The smallest lift core (25.13 m along its face x 28 m deep) holds it with
+## SIDE_MIN to spare (1.57 m beside, 6 m behind), so the core, its doorway and everything round the lift are unchanged.
+const CAR_HALF := 11.0       ## m: half the car's interior width (was 8)
+const CAR_BACK := 22.0       ## m from the door plane to the car's back wall (inner face; was 18.5)
+## m: half the width enemy loads stage across (source_bay's half_width = this - MARGIN = 7: the 16 m car's, unchanged
+## 2026-12-03). Missions' roll-out (BayFormation.exit_path) walks straight from a staged spot to the doorway's lane 1 m
+## behind the door plane; from farther out to the side than this that line cuts the front wall beside the 11.5 m doorway
+## (a strider_breacher staged 9.9 m off centre stuck there: tests/test_bay_staging.gd seed 4). Widen it once exit_path
+## steers round the front wall.
+const STAGE_HALF := 8.0
 const CAR_H := 14.0          ## m: the car's roof underside above the frame's floor (W1.6: 1 m over the 13 m doorway; was 10)
 const MARGIN := 1.0          ## m kept clear along the car's side walls (source_bay's usable width)
 const USE_FROM := 1.5        ## m behind the door plane where the usable floor starts (past the front wall)
-const BACK_MARGIN := 1.0     ## m kept clear of the back wall (usable depth ends car_back - BACK_MARGIN: 16 m)
+const BACK_MARGIN := 1.0     ## m kept clear of the back wall (usable depth ends car_back - BACK_MARGIN: 21 m)
 const LIGHT_DROP := 0.25     ## m the light bars hang below the roof: the lowest thing in the car
 ## The smallest car built (half width, back): below it the lift keeps its solid core. W1.6: 13.5 m wide inside at least
 ## (was 11), so the W doorway always has 1 m of front wall each side.

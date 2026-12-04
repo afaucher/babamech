@@ -38,6 +38,20 @@ One `CityLightRig` for the whole stack (one WorldEnvironment). Decks must not li
   `light_cull_mask` = layer 1 + the active deck's layer, `shadow_caster_mask` the same. `CityStack.set_active_deck(k)`
   switches it. The active deck is local presentation (each player's machine uses the deck its camera is on):
   `CityStack.follow(node)` re-evaluates `deck_at(node.global_position)` every 0.25 s.
+- **Layer-1 casters on other decks (playtest W2.3, 2026-12-03).** The mask alone left a leak: everything on layer 1
+  (mechs, enemies, wrecks, their weapons; and the pilot head on layer 20) casts on every deck, and the daylight sits
+  above every ceiling, so no slab can occlude it (a casting ceiling would shade its whole deck). An enemy or a crewmate
+  on the deck above threw its shadow down through the slab: across the sunlit girder edges of the active deck's ceiling,
+  and ~30 m further on (pitch 48 m / tan 58 deg), onto its floor. `CityStack.gate_casters` watches every
+  GeometryInstance3D outside the stack on those layers (`SceneTree.node_added`, plus one scan on entering the tree) and,
+  in slices of 48 a frame (a full pass on `set_active_deck`), switches `cast_shadow` off while its origin is on a deck
+  above the active one (`deck_at`'s rule) and restores its own setting (kept in meta `deck_shadow_off`) as soon as it
+  is not, or when the stack leaves the tree. It touches `cast_shadow` only, never `layers` (an in-tree layer change
+  leaves stale light pairings, `tests/test_render_unpair.gd`). The active deck's own shadows, the light and every deck
+  mesh are unchanged; an actor on a deck above loses only the shadows nobody on the active deck should see (and its
+  self-shadow, seen through a hole). `gate_casters_on = false` gives the old look. Tests: `test_shadow_leak` (headless),
+  `test_visual_shadow_leak` (pixels: the scene shows the leak with the gate off, none with it on; the deck's own shadows
+  kept). Shots: `city-spine/shadow_leak_{before,after}_{floor,ceiling,mech}.png`.
 - Fill lights (omnis under the strips) are built for every deck, each with cull mask = layer 1 + its deck's layer and a
   range that stays inside its own deck (at most `0.9 x pitch`). So a deck seen through a hole is lit by its own strips,
   a little dimmer than the one you stand on, with no daylight shadows.
@@ -454,14 +468,21 @@ the freight lift's car and walk out when its doors open, like a gate's staging b
   to the ceiling, by deck radius) x 28.00 m deep (every door is on a +-x face: front 0 in 438, 1 in 558), the deck's
   ceiling 40 m. Inside it today: one solid collision box per deck district (`CityDistrict._col_buildings`, kind `core`), no
   shaft, stairs or other deck's lift (each deck is its own district; the lift's other stops have their own cars).
-- **The car** (every lift, guaranteed): interior 16 m wide (`CAR_HALF` 8) from the 1 m front wall (`LIFT_WALL`) to the back
-  wall at 18.5 m (`CAR_BACK`), roof 14 m over the floor (`CAR_H`, W1.6, was 10; light bars 0.25 m under it: clear
-  13.67-13.7 m). Usable (source_bay): **14 m wide x 16 m deep x 13.6 m high** (`half_width` 7, `depth_from` 1.5,
-  `depth_to` 17.5; was 9.6 high). It leaves 4.6 m of core each side and 9.5 m behind; the core (bare, ceiling + 1 m tall)
-  and its capital (from ceiling - 7.5 m, 32.5 m on the 40 m decks) stand well over the 14 m car. `MissionLiftDoor.car_fit`
-  builds a smaller car where a core is smaller (never under `MIN_CAR` 13.5 x 12 m since W1.6, was 11 x 12: the 11.5 m
-  doorway keeps 1 m of front wall each side; below it the lift keeps its solid core, `source_bay` `{ok = false}`); none
-  is in seeds 1..200, and every core (25.1 m and up along its face) holds the full 16 m car, so no `CityPlan` change.
+- **The car** (every lift, guaranteed): interior **22 m wide** (`CAR_HALF` 11) from the 1 m front wall (`LIFT_WALL`) to
+  the back wall at **22 m** (`CAR_BACK`; 2026-12-03, the user's decision: was 16 x 18.5 m, which held one widest crew
+  shell clear), roof 14 m over the floor (`CAR_H`, W1.6, was 10; light bars 0.25 m under it: clear 13.67-13.7 m). It
+  holds **four widest crew shells** (`CrewBody`: 10.04 m wide, 8.86 m long) two abreast in two rows, 0.5 m apart and at
+  least 0.3 m off every wall (`MissionWorld.car_columns` 10.66 m, `car_rows` 6.13 / 15.60 m). Usable for enemy staging
+  (source_bay): **14 m wide x 19.5 m deep x 13.6 m high** (`half_width` 7 from `STAGE_HALF` 8, unchanged: Missions'
+  `BayFormation.exit_path` walks straight from a staged spot to the doorway's lane, which cuts the front wall beside the
+  doorway from farther out to the side; `depth_from` 1.5, `depth_to` 21; was 14 x 16). It leaves
+  1.57-1.85 m of core each side and 6 m behind (the open leaves' pockets, 11.5 m from mid-door, stay in the front wall);
+  the core (bare, ceiling + 1 m tall) and its capital (from ceiling - 7.5 m, 32.5 m on the 40 m decks) stand well over
+  the 14 m car. The core itself, its doorway, the shaft (none: each deck's car is its own hollow), the floor and the
+  buildings round the lift are unchanged. `MissionLiftDoor.car_fit` builds a smaller car where a core is smaller (never
+  under `MIN_CAR` 13.5 x 12 m since W1.6, was 11 x 12: the 11.5 m doorway keeps 1 m of front wall each side; below it the
+  lift keeps its solid core, `source_bay` `{ok = false}`); none is in seeds 1..200, and every core (25.1 m and up along
+  its face, 28 m deep) holds the full 22 x 22 m car, so no `CityPlan` change.
 - **Doorway** 11.5 x 13 m (W1.6, 2026-11-28; was 10 x 9 m since R2.22: too low for every chassis' visible top and 0.35 m
   narrow for a walking Bulwark's pods. `CityDims.LIFT_DOOR_W` is the one lift width: `MissionLiftDoor.W`, the aprons
   (`CityDims.lift_aprons`, `CityStreets`), `EnemySquad`'s car staging read it; `CityBuildings.LIFT_DOOR_H`), in the hazard
@@ -480,9 +501,10 @@ the freight lift's car and walk out when its doors open, like a gate's staging b
   an OmniLight in the car while its doors open / stand open / close. The floor is the deck's own (the plaza's sidewalk
   slab under the core: the car is level with the plaza, `h` = `CityPlan.CURB_H`).
 - **API.** `source_bay(lift)`: the gate bay's keys with the same frame convention (origin on the door plane at floor
-  mid-door, +Z out of the car), plus `kind` "lift" and `bay_depth` 18.5; `edge` "", `offset` 0. `bay_contains(lift, p)`:
-  inside the throat (|x| <= 5) or the car; doorway within 1.5 m of the door plane. `bay_slots(lift, n)`: columns 8 m apart,
-  rows 5.5 / 13.5 m in (two Bulwark capsules abreast fit). `source_point(lift)` unchanged (the lobby in front of the door).
+  mid-door, +Z out of the car), plus `kind` "lift" and `bay_depth` 22; `edge` "", `offset` 0. `bay_contains(lift, p)`:
+  inside the throat (|x| <= 5.75) or the car; doorway within 1.5 m of the door plane. `bay_slots(lift, n)`: columns
+  `car_columns` 10.54 m apart, rows `car_rows` 6.12 / 15.58 m in (four widest shells clear, facing out or in:
+  `tests/test_mission_world.gd` `_car_shells`). `source_point(lift)` unchanged (the lobby in front of the door).
   Timing unchanged: passable at `open_at + LIFT_OPEN` (1.5 s).
 - **Tests**: tests/test_mission_world.gd (`_lift_car`), test_map_sealed.gd (`_lift_car`: both capsules and a 1.4 m sphere in
   through the doorway, never out but by it), test_collision_survey.gd (`lift_car_inside`, `lift_car_exit`; the jambs as
@@ -658,12 +680,14 @@ portal, its charging frame, its energy curtain (`MissionPortal`) and `portal_eve
   other side (the far leaf steps back and runs behind; shut, it looks the same).
 - **Crew spawn**: with the mission world set up, `CityStack.spawn_transforms(n)` = `entry_bay_slots(n)` =
   `MissionWorld.bay_slots(ENTRY_ID, n, true)` = `slot_layout`: a lone mech on the door's centre line 11.1 m back; 2-4 at
-  `ENTRY_SLOTS` (R2.31 shallow rework, 2026-11-28, re-laid 2026-11-30 for the tight shell: along the bay's back and
-  free-side walls, the floor to the door open, shells 0.5 m apart, every way out past idle shells in the other slots >=
-  10.64 m wide but crew 4's seat 2; `tests/test_bay_walkout.gd`, `tests/test_bay_bots.gd`).
+  `entry_points` (R2.31 shallow rework, 2026-11-28, re-laid 2026-11-30 for the tight shell and 2026-12-03 for the 43.7 m
+  bay: crew 2 / 3 `ENTRY_SLOTS` along the bay's back and free-side walls, crew 4 `entry_row` abreast along the back wall,
+  the floor to the door open, shells >= 0.5 m apart, every way out past idle shells in ALL the other slots >=
+  `slot_gap()` wide; `tests/test_bay_walkout.gd`, `tests/test_bay_bots.gd`).
   Numbers: `city-spine.md` "As built: bulkhead doors". The exit bay's points stay a grid facing in (`grid_layout`).
   Without the mission world (lab, stand-alone stack) the avenue slots as before.
-- **Entry bay size** (R2.31): `ENTRY_BAY_W` 32 m x `ENTRY_BAY_DEPTH` 30 m inside (`plan_entry_span`: the standard span
+- **Entry bay size** (R2.31; 2026-12-03 42 m, was 32): `ENTRY_BAY_W` 42 m x `ENTRY_BAY_DEPTH` 30 m inside (43.7 m with
+  the tunnel side on the tunnel's plate, X -36.8 .. +6.9 on the 40 m spine; `plan_entry_span`: the standard span
   widened to the side away from the tram tunnel; `plan_bay_depth`), built like every bay (`MissionGateDoor.bay_depth`;
   `use_to()` = bay_depth - 2 for `source_bay`'s depth_to); wave-gate and exit bays stay 22 x 26 m. `plan_bay_half` (the
   air door rule, in the load checksum) still reads the standard span, so no air door moved.

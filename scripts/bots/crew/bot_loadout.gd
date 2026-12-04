@@ -98,13 +98,10 @@ static func _pick_with_rng(chassis: String, mission_seed: int, slot: int, skill:
 	return {"chassis": chassis, "loadout": final_loadout, "archetype": arch}
 
 
-static func _usable(hp: Dictionary, w: String, so_far: Dictionary) -> bool:
+static func _usable(hp: Dictionary, w: String, _so_far: Dictionary) -> bool:
 	if not MechCatalog.fits(hp, w):
 		return false
-	if not (WeaponRegistry.built(w) or MechCatalog.is_equipment(w)):
-		return false
-	var cap := int(MechCatalog.weapon(w).get("max_per_mech", 0))
-	return cap <= 0 or so_far.values().count(w) < cap
+	return WeaponRegistry.built(w) or MechCatalog.is_equipment(w)
 
 
 ## Each bot's accent for a launch crew ([{peer, accent, bot}...]): pilot id -> MechAccent id, distinct from every other

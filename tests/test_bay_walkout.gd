@@ -16,9 +16,8 @@ extends TestCase
 ##   along it piece by piece, following the floor, touches nothing (an idle shell, a jamb, a wall);
 ## - the narrowest gap on any route (twice the route's least clearance) is reported and must be >= slot_gap()
 ##   (the widest half-width + CLEAR either side), so the widest mech steers round any parked shell.
-## BOXED: four widest shells and four such ways out do not fit the 32 x 30 bay (MissionWorld.ENTRY_SLOTS): crew 4's seat 2
-## is checked past every idle set that leaves out one of the pair named here (it is boxed in only when both stand idle),
-## and its way past all three is printed.
+## No seat is ever boxed in (2026-12-03, the 43.7 m bay, MissionWorld.entry_row): every seat of every crew size gets out
+## with idle shells in ALL the other seats of its crew size (the worst case: any fewer idle shells only add room).
 ## The exit bay: slots face straight in, shells apart and inside the bay; each is reached from the door past the slots
 ## filled before it, back row first (EXIT_FILL: in a 22 m bay the front row closes the back row's way).
 
@@ -35,14 +34,13 @@ const COMFORT := 0.5    ## m over its turning reach (+ CLEAR) a pilot keeps wher
 const COMFORT_W := 20.0 ## the swept way's cost per m of cell (1) + this x every m it comes closer than that
 const LINE_IN := 3.0    ## m past the wall's thickness: the nearest a pilot lines up on the door's centre line ...
 const LINE_MAX := 9.0   ## ... and the farthest (the point between with the most clearance)
-const BOXED := {4: {2: [1, 3]}}         ## crew size -> {seat: the pair of idle seats that box it in}
 const EXIT_FILL := [2, 3, 0, 1]          ## the exit bay's fill order (exit_bay_slots(4): front -X, +X, back -X, +X)
 const EXIT_LAST_BOXED := true            ## the last to fill (front +X) finds the door closed by the front -X shell: reported
 
 var routes := 0
 var narrowest := INF
 var narrowest_at := ""
-var boxed_worst := INF
+var seat_worst := {}    ## "crew n seat i" -> the least clearance of its widest way past all the other seats, over the seeds
 
 
 func _init() -> void:
@@ -58,8 +56,13 @@ func setup() -> void:
 	var seeds := int(only) if only.is_valid_int() else SEEDS
 	for seed_ in range(1, seeds + 1):
 		await _seed(seed_)
-	print("[bay_walkout] %d routes (slot x chassis) found and swept with idle shells in the other slots; narrowest gap on any route %.2f m (%s); crew 4 seat 2 past all three idle: %.2f m clear" % [
-			routes, narrowest, narrowest_at, boxed_worst])
+	print("[bay_walkout] %d routes (slot x chassis) found and swept with idle shells in all the other slots; narrowest gap on any route %.2f m (%s)" % [
+			routes, narrowest, narrowest_at])
+	var keys := seat_worst.keys()
+	keys.sort()
+	for k: String in keys:
+		print("[bay_walkout] %s: its widest way out past all the other seats idle keeps %.2f m (needs %.2f)" % [k, float(seat_worst[k]), MissionWorld.slot_r() + CLEAR])
+	eq(seat_worst.size(), 10, "every seat of crew sizes 1..4 was walked out past all the others")
 	check(routes >= seeds * 10 * WALKERS.size(), "every slot of every crew size has a route for every chassis (%d)" % routes)
 	check(narrowest >= MissionWorld.slot_gap() - 1e-3, "every route keeps a gap >= %.2f m (narrowest %.2f m)" % [MissionWorld.slot_gap(), narrowest])
 	finish()
@@ -123,24 +126,17 @@ func _seed(seed_: int) -> void:
 			await get_tree().physics_frame
 			var hit := _box_hits(space, _shell_xf(xf), _shell_shape())
 			check(hit == "", "%s: the widest shell fits its slot (%s)" % [tag, hit])
-			# The idle sets this slot must get out past: every other slot, or (BOXED) every set leaving out one of its pair.
-			var sets: Array = []
+			# The idle set this slot must get out past: every other slot of its crew size.
 			var all: Array[int] = []
 			for j in n:
 				if j != i:
 					all.append(j)
-			var boxed: Array = (BOXED.get(n, {}) as Dictionary).get(i, [])
-			if boxed.is_empty():
-				sets.append(all)
-			else:
-				for drop: int in boxed:
-					sets.append(all.filter(func(j: int) -> bool: return j != drop))
-				var r_all := g.widest(at2[i], _others(quads, all), -(MissionGateDoor.FRAME_OUT + 0.4) - PAST)
-				boxed_worst = minf(boxed_worst, float(r_all["clear"]))
-				print("%s (BOXED by seats %s): past all three idle the widest way keeps %.2f m" % [tag, str(boxed), float(r_all["clear"])])
+			var sets: Array = [all]
 			for idle_set: Array in sets:
 				var route := g.widest(at2[i], _others(quads, idle_set), -(MissionGateDoor.FRAME_OUT + 0.4) - PAST)
 				var bott := float(route["clear"])
+				var sk := "crew %d seat %d" % [n, i]
+				seat_worst[sk] = minf(float(seat_worst.get(sk, INF)), bott)
 				if 2.0 * bott < narrowest:
 					narrowest = 2.0 * bott
 					narrowest_at = "%s past %s" % [tag, str(idle_set)]

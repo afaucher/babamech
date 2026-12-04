@@ -5,6 +5,11 @@ As built 2026-11-26 (behaviour-preserving refactor; characterisation traces iden
 ## Classes
 - `EnemyBase` (enemy_base.gd): everything every enemy has (HP / components, wreck, perception `_acquire_target`, steering,
   transit, staging, attack slots, puppets) and **the one AI state machine**, `_step_ai`, a template method.
+  Its wreck hook (`_start_wreck_motion` / `_step_wreck_motion`): a ground unit that dies more than 0.5 m over the floor
+  under it (down a shaft, off a roof, mid-drop) falls under gravity with its last seen velocity (clamped) to the first
+  world surface below (mechs passed through; the lowest known deck plane as the last floor), and a wreck landing on
+  another deck is re-homed there; one that dies standing stays put. Cosmetic: the host's unit and each puppet fall from
+  where their own copy died (no randomness, no messages; 2026-12-03, W2.4, tests/test_wreck_fall.gd).
 - `EnemyStrider`, `EnemyTank`, `EnemyTurret`: no AI code of their own; only `_track_aim` / `_sensor_yaw` / visuals.
 - `EnemyTrooper`: the trooper's hooks (peek pose, fire token, fireteam alert, its engage step: cover, scatter, jump pack).
 - `EnemyFlier` (enemy_flier.gd, extends EnemyBase): what the fliers share: hover plane, knockback damping, aerial

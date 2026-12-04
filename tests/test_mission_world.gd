@@ -187,6 +187,48 @@ func _doors_over_time(mw: MissionWorld, id: Variant, kind: String) -> void:
 ## district's core box is off and the baked shut doors are out of the block mesh while the car is there; collision through
 ## the physics server: shut / warn / sealed a ray stops in the doorway, opening / open it reaches the car's back wall;
 ## passable at open_at + LIFT_OPEN.
+## The lift car holds 2..4 widest crew shells clear (2026-12-03, the user's decision; MissionLiftDoor.CAR_HALF / CAR_BACK):
+## for n = 2..4, facing out and facing in, every slot's CrewBody.widest_box (at the slot's own transform) keeps
+## MissionWorld.SHELL_GAP off every other slot's and SLOT_CLEAR off the car's side, front and back walls (in the door's
+## frame), and touches nothing in the physics world (the car's walls, roof, floor).
+func _car_shells(mw: MissionWorld, id: Variant, lift: MissionLiftDoor, space: PhysicsDirectSpaceState3D, to_g: Transform3D) -> void:
+	check(lift.car_half >= MissionLiftDoor.CAR_HALF - 1e-3 and lift.car_back >= MissionLiftDoor.CAR_BACK - 1e-3,
+			"lift: the full car (%.1f x %.1f m inside)" % [lift.car_half * 2.0, lift.car_back])
+	var u := CrewBody.widest_box()
+	var inv := to_g.affine_inverse()
+	var box := BoxShape3D.new()
+	box.size = u.size
+	var least_gap := INF
+	var least_wall := INF
+	for facing_out: bool in [true, false]:
+		for n in range(2, 5):
+			var slots := mw.bay_slots(id, n, facing_out)
+			eq(slots.size(), n, "lift: bay_slots gives %d" % n)
+			var quads: Array[PackedVector2Array] = []
+			for xf in slots:
+				var q := PackedVector2Array()
+				for c: Vector2 in [Vector2(u.end.x, u.position.z), Vector2(u.position.x, u.position.z), Vector2(u.position.x, u.end.z), Vector2(u.end.x, u.end.z)]:
+					var l := inv * (xf * Vector3(c.x, 0.0, c.y))
+					q.append(Vector2(l.x, -l.z))
+				quads.append(q)
+			for i in n:
+				var tag := "lift crew %d %s slot %d" % [n, "out" if facing_out else "in", i]
+				for c in quads[i]:
+					var wall := minf(minf(lift.car_half - absf(c.x), c.y - MissionLiftDoor.WALL), lift.car_back - c.y)
+					least_wall = minf(least_wall, wall)
+					check(wall >= MissionWorld.SLOT_CLEAR - 1e-3, "%s: its widest shell keeps %.1f m off the car's walls (corner %s: %.2f)" % [tag, MissionWorld.SLOT_CLEAR, str(c), wall])
+				for j in i:
+					var gap := MissionWorld.quad_gap(quads[i], quads[j])
+					least_gap = minf(least_gap, gap)
+					check(gap >= MissionWorld.SHELL_GAP - 1e-3, "%s: its widest shell is %.2f m from slot %d's (>= %.1f)" % [tag, gap, j, MissionWorld.SHELL_GAP])
+				var pq := PhysicsShapeQueryParameters3D.new()
+				pq.shape = box
+				pq.transform = Transform3D(slots[i].basis, slots[i] * (u.get_center() + Vector3(0.0, 0.35, 0.0)))
+				var hit := space.intersect_shape(pq, 1)
+				check(hit.is_empty(), "%s: the widest shell touches nothing (%s)" % [tag, "" if hit.is_empty() else str((hit[0]["collider"] as Node).name)])
+	print("[mission] lift car %s holds 4 widest shells: least gap between shells %.2f m, least off a wall %.2f m" % [str(id), least_gap, least_wall])
+
+
 func _lift_car(stack: CityStack, mw: MissionWorld, id: Variant, gate: Variant) -> void:
 	var lift := mw._doors[id] as MissionLiftDoor
 	var d := lift.get_parent() as CityDistrict
@@ -267,6 +309,7 @@ func _lift_car(stack: CityStack, mw: MissionWorld, id: Variant, gate: Variant) -
 			q.shape = capsule
 			q.transform = xf * Transform3D(Basis.IDENTITY, Vector3(0, capsule.height * 0.5 + 0.05, 0))
 			check(space.intersect_shape(q, 1).is_empty(), "lift: a %s capsule fits slot %s" % [chassis, str((inv * d.to_local(xf.origin)).snapped(Vector3.ONE * 0.1))])
+	_car_shells(mw, id, lift, space, to_g)
 	# Collision: shut a ray stops in the doorway; open it reaches the car's back wall.
 	var from := to_g * Vector3(0, 3.0, 4.0)
 	var to := to_g * Vector3(0, 3.0, -40.0)

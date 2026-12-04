@@ -227,6 +227,9 @@ func _ready() -> void:
 	if mech == null:   # solo (or, defensively, a crew list without this machine in it)
 		mech = _make_mech()
 		add_child(mech)
+		var sm := MechSpawn.rig_of(mech).model
+		log_pilot(loadout_line(MechSpawn.owner_of(mech), Net.session().player_name if Net.session() != null else "",
+			"player", sm.chassis_id, MechAccent.applied(sm), sm.loadout, _solo_notes()))
 		mechs[MechSpawn.owner_of(mech)] = mech
 		spawn_order.append(MechSpawn.owner_of(mech))
 		var extra := Boot.arg_value(args, "--offline-crew")
@@ -570,6 +573,27 @@ func _keep_alive() -> void:
 		sess.service_transport()
 
 
+## The top-centre help / note line's look (W1.10a): readable over a bright ceiling too: a dark translucent backing,
+## a thick outline and a drop shadow. Call once the label is in the tree (the anchors need its parent's size).
+static func style_help(l: Label, top: float) -> void:
+	l.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)   # the bottom corners belong to the mech HUD
+	l.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	l.offset_top = top
+	l.add_theme_color_override("font_color", Color(1, 1, 1, 0.95))
+	l.add_theme_color_override("font_outline_color", Color(0, 0, 0))
+	l.add_theme_constant_override("outline_size", 6)
+	l.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.75))
+	l.add_theme_constant_override("shadow_offset_x", 2)
+	l.add_theme_constant_override("shadow_offset_y", 2)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.02, 0.03, 0.05, 0.55)
+	sb.set_corner_radius_all(4)
+	sb.content_margin_left = 12
+	sb.content_margin_right = 12
+	sb.content_margin_top = 3
+	sb.content_margin_bottom = 3
+	l.add_theme_stylebox_override("normal", sb)
+
 ## Crew mission: a short line under the help text ("c1 dropped: went silent while loading"), for a few seconds.
 func _show_note(text: String) -> void:
 	if _note_label == null:
@@ -889,8 +913,13 @@ func _spawn_crew(crew: Array, local_peer: int) -> void:
 			chassis = str(pick["chassis"])
 			loadout = pick["loadout"]
 		var accent := str(bot_accents.get(peer, e.get("accent", NetSession.DEFAULT_ACCENT)))
-		var m := MechSpawn.make(str(e.get("head", NetSession.DEFAULT_HEAD)), chassis,
-			WeaponRegistry.playable_loadout(chassis, loadout)["loadout"], peer, accent)
+		var playable := WeaponRegistry.playable_loadout(chassis, loadout)
+		var m := MechSpawn.make(str(e.get("head", NetSession.DEFAULT_HEAD)), chassis, playable["loadout"], peer, accent)
+		var who := "player"
+		if bot:
+			var bp := BotLoadout.pick(seed_value, -peer, str(e.get("skill", "")))
+			who = "bot %s %s" % [str(e.get("skill", NetSession.BOT_SKILL)), str(bp.get("archetype", ""))]
+		log_pilot(loadout_line(peer, str(e.get("name", "")), who, chassis, accent, playable["loadout"], playable["notes"]))
 		m.owner_peer = NetSession.machine_of(peer)   # a bot runs on the host's machine (props / life ownership)
 		var r := MechSpawn.rig_of(m)
 		if peer == local_peer:
@@ -905,6 +934,40 @@ func _spawn_crew(crew: Array, local_peer: int) -> void:
 		mechs[peer] = m
 		spawn_order.append(peer)
 		_seats[peer] = int(e.get("seat", spawn_order.size()))
+
+
+## W2.1: one line per pilot at the spawn, so the round log (RoundLog) says what everyone flew: pilot id, name, player
+## or bot (skill, archetype), chassis, accent, each hardpoint's weapon or equipment as spawned (after WeaponRegistry's
+## swaps of paused weapons) and the swaps themselves ("subs"). Every machine prints it ([Flow] crew loadout: lands in
+## its round log); the host also writes it to the round's notes (NetMission.note).
+static func loadout_line(pilot: int, pilot_name: String, who: String, chassis: String, accent: String, loadout: Dictionary,
+		notes: Array) -> String:
+	var slots := PackedStringArray()
+	for hp: Dictionary in MechCatalog.chassis(chassis).get("hardpoints", []):
+		var id := str(hp["id"])
+		var w := str(loadout.get(id, ""))
+		slots.append("%s=%s%s" % [id, w if w != "" else "-", " (equipment)" if w != "" and MechCatalog.is_equipment(w) else ""])
+	var line := "pilot %d \"%s\" %s, chassis %s, accent %s, loadout %s" % [pilot, pilot_name, who, chassis, accent,
+		", ".join(slots)]
+	if not notes.is_empty():
+		line += ", subs: " + "; ".join(PackedStringArray(notes))
+	return line
+
+
+func log_pilot(line: String) -> void:
+	var sess := Net.session()
+	if sess != null and sess.online() and sess.hosting:
+		sess.mission.note("crew loadout: " + line)   # the round's notes; also printed ([Net] ...), so in the round log
+	else:
+		FlowLog.say("crew loadout", line)
+
+
+## Solo: the swaps _make_mech's playable_loadout made (from the saved loadout), for the loadout line.
+func _solo_notes() -> Array:
+	var st := GameSettings.load_settings()
+	var sess := Net.session()
+	var chassis := sess.chassis_id if sess != null and sess.chassis_id != "" else str(st["chassis"])
+	return WeaponRegistry.playable_loadout(chassis, st["loadout"] as Dictionary)["notes"]
 
 
 ## Host: a CrewBot (PlayerTarget, WeaponRack, later its MissionBot) for each bot mech of the crew. After combat.
@@ -1185,20 +1248,11 @@ func _build_hud() -> void:
 	var hover := mech != null and mech.hover_mode
 	_help.text = "LMB fire   RMB zoom   W/S %s   A/D strafe   Shift %s   %s   C view   1-%d weapons   N new city   Tab mouse   F1 help   Esc menu" % [
 		"fly" if hover else "walk", "boost" if hover else "run", "Space climb  Ctrl descend" if hover else "Space thrust", n_hp]
-	_help.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)   # the bottom corners belong to the mech HUD
-	_help.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	_help.offset_top = 12
-	_help.add_theme_color_override("font_color", Color(1, 1, 1, 0.9))
-	_help.add_theme_color_override("font_outline_color", Color(0, 0, 0))
-	_help.add_theme_constant_override("outline_size", 4)
 	root.add_child(_help)
+	style_help(_help, 12.0)
 	_note_label = Label.new()
 	_note_label.name = "CrewNote"
-	_note_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
-	_note_label.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	_note_label.offset_top = 40
-	_note_label.add_theme_color_override("font_color", Color(1.0, 0.65, 0.4))
-	_note_label.add_theme_color_override("font_outline_color", Color(0, 0, 0))
-	_note_label.add_theme_constant_override("outline_size", 4)
 	_note_label.visible = false
 	root.add_child(_note_label)
+	style_help(_note_label, 46.0)
+	_note_label.add_theme_color_override("font_color", Color(1.0, 0.65, 0.4))

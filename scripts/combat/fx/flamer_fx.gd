@@ -7,17 +7,18 @@ extends CombatEffect
 ##
 ## The Stream sits at the live muzzle (CombatWorld.muzzle_of, when the firer registered one) or else the latest record's
 ## origin, its -Y along the latest record's aim, sized to the weapon: length = range, speed = chunk speed (so tongues
-## travel with the chunks), sideways spread = tan(stats.spread) (the 5° cone). It is stepped on the CombatWorld clock
+## travel with the chunks), sideways spread = tan(stats.spread) (the 1.5° cone), tongue width = stats.size
+## (FlameChunk.jet_width). Those are the numbers the chunks' hit volume reads (FlameChunk.jet_radius / jet_edge), so the
+## drawn flame's width at each distance is the hit volume's. It is stepped on the CombatWorld clock
 ## (manual), so the lab's time scale and pause apply. Each step the Stream's `max_length` is set from one query along the
 ## aim (`cap_at`), so the flame splats against a wall or the target it meets instead of flying through.
 ## `emitting` stays on while chunks keep coming (no gap longer than
 ## GAP_SHOTS chunk intervals), then the tongues in flight finish and the effect frees itself.
 
 const GAP_SHOTS := 1.6         ## chunk intervals without a new chunk before the flame stops
-const WIDTH := 1.5             ## a tongue's peak width (m): chunky, but a jet, not a puff
-const COUNT := 64              ## tongues in flight at once: ~0.7 m apart over 45 m, one continuous jet
+const COUNT := 80              ## tongues in flight at once: ~0.7 m apart over 58 m, one continuous jet
 const TUMBLE := 0.55           ## rad a tongue tips off the axis
-const ROOT := 0.35             ## a steady jet() cone at the nozzle, × WIDTH
+const ROOT := 0.35             ## a steady jet() cone at the nozzle, × the tongue width
 
 var mount_key := ""            ## "shooter/hardpoint"
 var stream: LowPolyFlame.Stream
@@ -68,11 +69,11 @@ func start(w: CombatWorld, rec: Dictionary, st: Dictionary) -> void:
 	stream = LowPolyFlame.Stream.new()
 	stream.name = "Stream"
 	stream.manual = true
-	stream.length = float(st.get("range", 45.0))
-	stream.speed = float(st.get("speed", 32.0))
-	stream.width = WIDTH
+	stream.length = float(st.get("range", 58.0))
+	stream.speed = float(st.get("speed", 45.0))
+	stream.width = FlameChunk.jet_width(st)
 	stream.count = COUNT
-	stream.spread = tan(deg_to_rad(float(st.get("spread", 5.0))))
+	stream.spread = tan(deg_to_rad(float(st.get("spread", 1.5))))
 	stream.tumble = TUMBLE
 	stream.root = ROOT
 	stream.jitter_seed = hash(mount_key) & 0xFFFF
@@ -117,7 +118,7 @@ func advance_to(now: float) -> void:
 ## spheres (CombatWorld.first_hit: one physics ray), as a distance; INF when nothing is within the weapon's reach. The
 ## Stream's tongues splat there instead of flying through walls (cosmetic: the chunks resolve their own hits).
 func cap_at(p: Vector3) -> float:
-	var reach := float(stats.get("range", 45.0))
+	var reach := float(stats.get("range", 58.0))
 	var h := world.first_hit(p, p + aim * reach, 0.0, str(record.get("shooter", "")))
 	return float(h["frac"]) * reach if not h.is_empty() else INF
 

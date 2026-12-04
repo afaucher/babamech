@@ -27,7 +27,7 @@ extends Control
 ##   top right    a crewmate down adds a red line to the SAME objective panel ("Pickle is down: revive with a repair
 ##                drone" / "Pickle is down"), never cut by the panel's fitting
 ##   anywhere     a marker on each downed crewmate's wreck ("DOWN  Pickle  34m", edge-stuck off screen) with its revive bar
-##   centre       for the downed pilot (`downed_panel`, under the crosshair): "DOWN", "Help is 34 m away" / "No repair
+##   top centre   for the downed pilot (`downed_panel`, below the zone bar, above the mech: W1.10b): "DOWN", "Help is 34 m away" / "No repair
 ##                drone in the crew", the revive bar while a drone beams it, "Hold SPACE to respawn" with the hold bar;
 ##                then "REDEPLOYING 4 S". `demo_downed` shows fixed sample data (layout tests).
 ## Data, read-only, polled every frame: `source: Callable` () -> {objective: String, waypoint: {pos: Vector3, deck: int,
@@ -86,7 +86,7 @@ const DEMO_MARK_AT := Vector2(0.3, 0.42)            ## viewport fraction of the 
 const DEMO_RING := Rect2(0.42, 0.62, 0.16, 0.08)    ## viewport fraction of the demo's projected ring (an ellipse)
 const DEMO_ALERT_DIR := Vector2(-1, 0.25)           ## the demo's reinforcement arrow sticks to the left edge
 const DOWNED_SIZE := Vector2(460, 122)              ## the downed pilot's centre prompt
-const DOWNED_Y := 150.0                             ## px below the screen centre: the prompt's centre (under the crosshair)
+const DOWNED_TOP := 210.0                           ## the prompt's top: under the zone bar (ZONE_TOP + 40 + 16), in the top third, clear of the mech (W1.10b: it covered the mech's middle under the crosshair)
 const DEMO_DOWNED := {"lines": ["Pickle is down: revive with a repair drone"],
 	"marks": [{"demo": true, "label": "DOWN  Pickle", "revive": 0.4}],
 	"prompt": {"title": "DOWN", "help": "Help is 34 m away", "revive": 0.25, "hold": 0.6, "hint": "Hold SPACE to respawn",
@@ -147,11 +147,11 @@ func _ready() -> void:
 	_top_strip(zone_panel, ZONE_SIZE, ZONE_TOP)
 	downed_panel = MechHud.canvas("DownedPrompt", _draw_downed)
 	add_child(downed_panel)
-	downed_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	downed_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
 	downed_panel.offset_left = -DOWNED_SIZE.x * 0.5
 	downed_panel.offset_right = DOWNED_SIZE.x * 0.5
-	downed_panel.offset_top = DOWNED_Y - DOWNED_SIZE.y * 0.5
-	downed_panel.offset_bottom = DOWNED_Y + DOWNED_SIZE.y * 0.5
+	downed_panel.offset_top = DOWNED_TOP
+	downed_panel.offset_bottom = DOWNED_TOP + DOWNED_SIZE.y
 	_refresh()
 
 

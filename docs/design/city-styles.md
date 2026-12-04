@@ -89,6 +89,8 @@ capital's drop panel and a park column's top disc are built into the block / col
 (58 deg) threw the thin band of their sun-facing edges ~30 m away onto towers, walls and gates, with no caster in sight.
 `CityDistrict._add` now moves every triangle within `CEILING_PATCH` (1.45 m) of the ceiling into a child "CeilingPatch"
 drawn the same with no shadow; the geo (digest, triangle count) is untouched. Lab probe: `--city shadow_off=patchcast`.
+Shadows of mechs and enemies on the deck ABOVE fell through the slab onto the ceiling's sunlit girder edges and the
+floor (playtest W2.3, 2026-12-03): fixed in `CityStack.gate_casters`, see `city-ramps-and-stack.md` section 2.
 
 ## Side walls: vertical farm
 

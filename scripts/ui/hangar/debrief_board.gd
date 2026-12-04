@@ -34,6 +34,11 @@ static func fit(cols: int, rows: int, max_w: float, max_h: float) -> Dictionary:
 	return {"label_w": lw, "pilot_w": maxf(pw, PILOT_MIN), "row_h": rh, "ok": ok}
 
 
+## The board's width at its full column widths for `cols` pilots.
+static func natural_width(cols: int) -> float:
+	return 2.0 * PAD + LABEL_W + maxi(cols, 1) * (PILOT_W + H_SEP)
+
+
 ## Use fit()'s sizes for the next show_table.
 func use_fit(f: Dictionary) -> void:
 	label_w = float(f["label_w"])

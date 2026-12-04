@@ -40,6 +40,16 @@ const AI_LOD_DIST_SQ := 150.0 * 150.0   ## > 150 m from every crew mech -> 15 Hz
 const TRANSIT_ENTRY_R := 4.0            ## m from the ramp entry at which a transiting wave unit steps onto the ramp
 const TRANSIT_EXIT_R := 5.0             ## m from the ramp exit (on the new deck) at which the transit ends
 const TRANSIT_RAMP_MAX := 60.0          ## s on a ramp before giving up (stuck): back to normal pathing (seed 1's ~100 m ramps take ~20 s)
+## A ground unit that dies in the air (down a shaft, off a roof, mid-drop) falls to the floor under it (_step_wreck_motion).
+const WRECK_DROP_MIN := 0.5             ## m above the floor under it from which a dead ground unit falls (less: it lies there)
+const WRECK_DROP_PROBE := 160.0         ## m down the floor under a dead unit is looked for when it dies
+const WRECK_DROP_SIDE_MAX := 6.0        ## m/s of its last sideways speed the falling body keeps at most
+const WRECK_DROP_UP_MAX := 3.0          ## m/s of its last upward speed it keeps at most
+const WRECK_DROP_DOWN_MAX := 30.0       ## m/s of its last downward speed it keeps at most
+const WRECK_DROP_T_MAX := 10.0          ## s: a fall still going this long ends on the lowest deck plane
+const WRECK_DROP_THUD := 6.0            ## m/s: a body landing faster throws up a scorch / dust impact
+const WRECK_FLOOR_DOT := 0.5            ## a surface whose normal is this close to up is a floor (steeper: a wall it slides down)
+const WRECK_RAY_SKIPS := 4              ## colliders that aren't world (a mech) a wreck ray passes through at most
 ## Perception (docs/design/pacing-director.md "Perception"): an un-alerted unit notices a crew mech with a clear line to
 ## it (torso, else head / legs over low cover) inside its catalog `notice_range` when the mech is in its forward cone
 ## (`fov_deg`, around its sensor: turret / torso / helmet yaw), or in ANY direction inside NEAR_AWARE_R (x
@@ -212,6 +222,14 @@ var _has_prev_pos := false
 var _last_hit_dir := Vector3.ZERO
 var _wreck_cooled := false             ## wreck fx and motion all finished: the dead unit stops ticking
 var wreck := EnemyWreckFx.new(self)     ## flames, core glow, smoke (presentation)
+# The body of a ground unit that died in the air falls to the floor under it (_step_wreck_motion; cosmetic, each machine
+# from where its own copy died).
+var _wreck_drop_check := false          ## a death not looked at yet: the next wreck step decides whether it falls
+var _wreck_dropping := false            ## the dead body is falling
+var _wreck_drop_vel := Vector3.ZERO     ## m/s of the falling body (world)
+var _wreck_drop_t := 0.0                ## s fallen
+var _wreck_drop_ring: RingFrame = null  ## deck frame of the plane that ends any fall (_wreck_cap_height)
+var _wreck_drop_cap_y := 0.0            ## m that plane sits over _wreck_drop_ring's floor (world y on a flat arena)
 var _ray_query := PhysicsRayQueryParameters3D.new()  ## reused ray query (zero per-frame alloc)
 var _los_excl: Array[RID] = [RID()]    ## reused one-entry exclude list for a sight ray (the target's own body)
 var _no_excl: Array[RID] = []          ## reused empty exclude list (restored after the sight ray)
@@ -272,6 +290,8 @@ func net_fields() -> Dictionary:
 		"_home_xf": Net.SPAWN, "_last_target_ref": Net.LOCAL, "_last_seen_pos": Net.OWNER,
 		"_tracked_tid": Net.PRIVATE, "_prev_target_pos": Net.PRIVATE, "_target_vel": Net.PRIVATE,
 		"_has_prev_pos": Net.PRIVATE, "_last_hit_dir": Net.LOCAL, "_wreck_cooled": Net.LOCAL, "wreck": Net.LOCAL,
+		"_wreck_drop_check": Net.LOCAL, "_wreck_dropping": Net.LOCAL, "_wreck_drop_vel": Net.LOCAL, "_wreck_drop_t": Net.LOCAL,
+		"_wreck_drop_ring": Net.LOCAL, "_wreck_drop_cap_y": Net.LOCAL,
 		"_ray_query": Net.LOCAL, "_los_excl": Net.LOCAL, "_no_excl": Net.LOCAL, "_stagger_anim": Net.LOCAL, "_vis_prev": Net.LOCAL, "_vis_vel": Net.LOCAL,
 		"_vis_has_prev": Net.LOCAL, "_last_hit_age": Net.LOCAL, "anim_stagger_amp": Net.LOCAL,
 	})
@@ -903,14 +923,155 @@ func _tick_wreck_fx(dt: float, space: PhysicsDirectSpaceState3D = null) -> void:
 		_wreck_cooled = true
 
 
-## Hook: the wreck starts moving on its own (EnemyFlier: the aerial crash). Default: it stays where it fell.
+## Hook: the wreck starts moving on its own (EnemyFlier: the aerial crash). Default: a ground unit that died in the air
+## (down a shaft, off a roof, mid-drop) falls to the floor under it; one that died standing stays where it fell. The
+## floor is looked at on the first wreck step (a physics step: _kill can run outside one, e.g. a puppet's net event).
 func _start_wreck_motion() -> void:
-	pass
+	_wreck_dropping = false
+	_wreck_drop_vel = Vector3.ZERO
+	_wreck_drop_t = 0.0
+	_wreck_drop_check = mass_factor() > 0.0   # a static unit (turret) stays on its mount
 
 
 ## Hook: one step of that motion, ahead of the wreck fx; true while still moving (keeps the wreck awake).
-func _step_wreck_motion(_dt: float, _space: PhysicsDirectSpaceState3D) -> bool:
+## Cosmetic (the unit is dead): the host's unit and every puppet run it from where their own copy died, with no randomness
+## and no messages (EnemySync streams no dead unit). Gravity, the body's last seen velocity (clamped), the first world
+## surface under it (mechs and other moving bodies are passed through), and the lowest known deck plane as the last floor.
+func _step_wreck_motion(dt: float, space: PhysicsDirectSpaceState3D) -> bool:
+	if not _wreck_drop_check and not _wreck_dropping:
+		return false
+	if space == null and world != null and world.use_physics:
+		space = world.space()
+	if _wreck_drop_check:
+		_wreck_drop_check = false
+		_begin_wreck_drop(space)
+		if not _wreck_dropping:
+			return false
+	_wreck_drop_t += dt
+	var pos := _world_pos()
+	if ring != null:
+		up = ring.up_at(pos)
+	_wreck_drop_vel -= up * Combat.GRAVITY * dt
+	var nxt := pos + _wreck_drop_vel * dt
+	var land := Vector3(NAN, NAN, NAN)
+	if space != null:
+		var h := _wreck_ray(space, pos, nxt)
+		if not h.is_empty() and (h["normal"] as Vector3).dot(up) < WRECK_FLOOR_DOT:
+			# A wall (or a ceiling): the body slides down it (its sideways and upward speed are spent).
+			_wreck_drop_vel = up * minf(_wreck_drop_vel.dot(up), 0.0)
+			nxt = pos + _wreck_drop_vel * dt
+			h = _wreck_ray(space, pos, nxt)
+		if not h.is_empty():
+			land = h["position"] as Vector3
+	if is_nan(land.x):
+		var below := _wreck_cap_height(nxt)   # m above the plane that ends any fall
+		if below <= 0.0 or _wreck_drop_t >= WRECK_DROP_T_MAX:
+			land = nxt - (up if ring != null else Vector3.UP) * below
+	if is_nan(land.x):
+		_set_wreck_pos(nxt)
+		return true
+	var speed := -_wreck_drop_vel.dot(up)
+	_set_wreck_pos(land)
+	_wreck_dropping = false
+	_wreck_drop_vel = Vector3.ZERO
+	if ring != null:
+		up = ring.up_at(land)
+	ground_y = land.dot(up)
+	if world != null and speed > WRECK_DROP_THUD:
+		world.spawn_impact(land + up * 0.15, up, clampf(body_radius * 1.2, 1.5, 4.0), EnemyMeshes.CHARRED, false)
+	_rehome_wreck(land)
 	return false
+
+
+## The first wreck step: does the body hang in the air (more than WRECK_DROP_MIN over the floor under it)? Then it falls,
+## keeping its last seen velocity (_vis_vel: the same on the host and on a puppet), clamped.
+func _begin_wreck_drop(space: PhysicsDirectSpaceState3D) -> void:
+	var pos := _world_pos()
+	if ring != null:
+		up = ring.up_at(pos)
+	var floor_pt := Vector3(NAN, NAN, NAN)
+	if space != null:
+		var h := _wreck_ray(space, pos + up * 1.0, pos - up * WRECK_DROP_PROBE)   # from inside the body: never under its own floor
+		if not h.is_empty():
+			floor_pt = h["position"] as Vector3
+	# The plane that ends any fall: with physics the lowest known deck (the world catches it first), lowered under the
+	# floor found below if that is deeper (a deck this machine knows no ring of); without physics, the deck under the body
+	# (no holes without collision). On a flat arena: y = 0 (never above the body).
+	_wreck_drop_ring = ring
+	var r_sq: RingFrame = null
+	if squad != null:
+		if space != null and squad.has_method("lowest_deck_ring"):
+			r_sq = squad.call("lowest_deck_ring") as RingFrame
+		elif space == null and squad.has_method("deck_ring"):
+			var dk: Variant = squad.get("deck_of")
+			if dk is Callable and (dk as Callable).is_valid():
+				r_sq = squad.call("deck_ring", int((dk as Callable).call(pos))) as RingFrame
+	if r_sq != null:
+		_wreck_drop_ring = r_sq
+	_wreck_drop_cap_y = 0.0 if _wreck_drop_ring != null else minf(0.0, pos.y)
+	if is_nan(floor_pt.x):
+		floor_pt = pos - (up if ring != null else Vector3.UP) * maxf(_wreck_cap_height(pos), 0.0)
+	else:
+		_wreck_drop_cap_y = minf(_wreck_drop_cap_y, _wreck_cap_height(floor_pt) + _wreck_drop_cap_y - 0.25)
+	if (pos - floor_pt).dot(up) <= WRECK_DROP_MIN:
+		return
+	_wreck_dropping = true
+	var v := _vis_vel if _vis_vel.is_finite() else Vector3.ZERO
+	var vu := v.dot(up)
+	_wreck_drop_vel = (v - up * vu).limit_length(WRECK_DROP_SIDE_MAX) \
+		+ up * clampf(vu, -WRECK_DROP_DOWN_MAX, WRECK_DROP_UP_MAX)
+
+
+## m from `p` down to the plane that ends any fall (negative under it): _wreck_drop_cap_y over _wreck_drop_ring's floor
+## (world y on a flat arena).
+func _wreck_cap_height(p: Vector3) -> float:
+	if _wreck_drop_ring != null:
+		return _wreck_drop_ring.height(p) - _wreck_drop_cap_y
+	return p.y - _wreck_drop_cap_y
+
+
+## First world surface on the segment (static bodies: the district, doors, lift cars, trams; a mech's CharacterBody3D or
+## anything else is passed through). {} when none.
+func _wreck_ray(space: PhysicsDirectSpaceState3D, from: Vector3, to: Vector3) -> Dictionary:
+	var excl: Array[RID] = []
+	var out := {}
+	_ray_query.from = from
+	_ray_query.to = to
+	for _i in WRECK_RAY_SKIPS:
+		_ray_query.exclude = excl
+		var h := space.intersect_ray(_ray_query)
+		if h.is_empty() or h.get("collider") is StaticBody3D:
+			out = h
+			break
+		excl.append(h["rid"] as RID)
+	_ray_query.exclude = _no_excl
+	return out
+
+
+func _set_wreck_pos(p: Vector3) -> void:
+	if is_inside_tree():
+		global_position = p
+	else:
+		position = p
+
+
+## A wreck that landed on another deck (down a shaft) belongs to it now (MissionBays counts wrecks in a bay per deck).
+## Local on every machine (each copy fell there itself): no "deck:" event, nothing else reads a dead unit's deck.
+func _rehome_wreck(at: Vector3) -> void:
+	if squad == null or not squad.has_method("deck_ring"):
+		return
+	var dk: Variant = squad.get("deck_of")
+	if not (dk is Callable) or not (dk as Callable).is_valid():
+		return
+	var d := int((dk as Callable).call(at))
+	if d < 0 or d == spawn_deck:
+		return
+	spawn_deck = d
+	var r := squad.call("deck_ring", d) as RingFrame
+	if r != null:
+		ring = r
+		up = ring.up_at(at)
+		ground_y = at.dot(up)
 
 
 func has_charred_hulk() -> bool:
@@ -2646,6 +2807,10 @@ func reset_enemy() -> void:
 	_vis_vel = Vector3.ZERO
 	wreck.clear()
 	_wreck_cooled = false
+	_wreck_drop_check = false
+	_wreck_dropping = false
+	_wreck_drop_vel = Vector3.ZERO
+	_wreck_drop_t = 0.0
 	_cancel_telegraph("reset")
 	_release_slot()
 	ai_state = STATE_IDLE

@@ -63,8 +63,9 @@ sometimes fights you." The round's godot.log was rotated away by test runs, so o
 - **W2.0 TOP PRIORITY (user, 2026-11-29): "One of the biggest visible glitches now is the mech/environment collisions
   and the camera penetrations."** The tight-fit collider prototype (Mech) and the camera / ceiling work (W1.2, W1.5)
   are the levers. The playtest of the prototype must judge both.
-- **W3 feedback round (user, 2026-11-30): batched for the next round, not started** (user: "Let's batch the feedback
-  for the next round"):
+- **W3 feedback round (user, 2026-11-30): ROUTED 2026-12-03** (user: "Do those now"): W3.1 + W3.3 Weapons, W3.2
+  Engine. Also routed the same day: W2.1 + W1.10 Engine, W2.3 Environment, W2.4 Missions; entry bay widened to ~42 m and
+  bigger lift cars (user decided both) to Environment. Ramp-end guards still "decide later":
   - **W3.1 Flamethrower reach (Weapons).** "Extend the effective range of the flamethrower a bit more. It should be a
     more concentrated stream." A longer effective range and a tighter stream.
   - **W3.2 Bot preview shows the wrong mech (Engine, hangar).** "When adding bots, the preview always shows only a single

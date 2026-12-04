@@ -56,6 +56,20 @@ func run_host() -> void:
 		return
 	var cb := td.crew_bots[id] as CrewBot
 	var pick := BotLoadout.pick(SEED, 1)
+	# W2.1: the round's notes carry one loadout line per pilot, the bot included (skill, chassis, its slots).
+	if check(Session.telemetry != null, "the host has telemetry notes"):
+		var lines := Array(Session.telemetry.notes).filter(func(n: String) -> bool: return n.contains("crew loadout: pilot "))
+		var bot_line := lines.filter(func(n: String) -> bool: return n.contains("crew loadout: pilot %d " % id))
+		check(lines.size() == 3, "a loadout line per pilot (%d): %s" % [lines.size(), str(lines)])
+		if check(bot_line.size() == 1, "the bot's loadout line is in the notes"):
+			var bl := str(bot_line[0])
+			check(bl.contains(" bot veteran ") and bl.contains("chassis %s" % str(pick["chassis"])), "it names skill and chassis: %s" % bl)
+			for hp: String in (pick["loadout"] as Dictionary):
+				var w := str(pick["loadout"][hp])
+				if w != "":
+					check(bl.contains("%s=%s" % [hp, w]), "it lists %s=%s" % [hp, w])
+		check(lines.any(func(n: String) -> bool: return n.contains("crew loadout: pilot 1 ") and n.contains(" player, chassis ")),
+			"the host's own loadout line is there too")
 	eq(loadout_signature(cb.rig.model.loadout), loadout_signature(pick["loadout"]), "the bot flies its derived loadout")
 	check(not cb.mech.puppet, "the bot's mech is simulated on the host")
 	eq(cb.target.owner_peer, 1, "the bot's PlayerTarget is owned by the host")

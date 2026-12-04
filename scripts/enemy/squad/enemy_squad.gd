@@ -1823,3 +1823,12 @@ func deck_ring(deck: int = -1) -> RingFrame:
 		return _deck_rings[deck] as RingFrame
 	return ring
 
+
+## The lowest known deck's RingFrame (the highest deck index; the single-district ring without decks): the last floor a
+## falling wreck can reach (EnemyBase._step_wreck_motion).
+func lowest_deck_ring() -> RingFrame:
+	var low := -1
+	for dk in _deck_rings.keys():
+		low = maxi(low, int(dk))
+	return deck_ring(low) if low >= 0 else ring
+

@@ -2,7 +2,9 @@ extends TestCase
 ## LowPolyFlame.Stream (thrusters and the flamer): off it shows nothing; switched on it lights up from the nozzle
 ## outward; tongues fly along -Y within the reach, grow then shrink, drift a little sideways; the same seed gives the same
 ## flame (deterministic jitter); switched off, the tongues in flight finish and it goes dark. The material keeps the
-## palette colours (sRGB vertex colours, no fog).
+## palette colours (sRGB vertex colours, no fog). The flamer's jet (FlameChunk / FlamerFx, W3.1): hits at its 58 m reach,
+## misses beyond it, misses a target at the old 5° cone's edge at 30 m, and the drawn tongues' width at 10 / 30 / 50 m is
+## the chunks' hit radius there.
 
 const DT := 1.0 / 60.0
 
@@ -61,7 +63,121 @@ func setup() -> void:
 	_cap()
 	_colors()
 	await frames(1)
+	_jet_reach()
+	_jet_tight()
+	_jet_fx_width()
+	await frames(1)
 	finish()
+
+
+# --- The flamer's jet (FlameChunk + FlamerFx, W3.1 2026-12-03: reach 58 m, a concentrated 1.5° jet) -----------------
+
+const MUZZLE := Vector3(0, 1.9, 0)
+
+
+func _jet_world() -> CombatWorld:
+	var w := CombatWorld.new()
+	w.mission_seed = 4242
+	w.use_physics = false
+	add_child(w)
+	return w
+
+
+## `n` chunks 0.1 s apart from MUZZLE toward -Z with `spread`, flown until spent: the hits on a static dummy at `at`.
+func _jet_hits(at: Vector3, n: int, spread: float) -> int:
+	var w := _jet_world()
+	var d := TargetDummy.new()
+	d.name = "jet"
+	d.target_id = "jet"
+	d.mass_class = "static"
+	d.position = at
+	add_child(d)
+	w.register(d)
+	var hits := [0]
+	w.hit_landed.connect(func(_t: CombatTarget, _h: Hit) -> void: hits[0] += 1)
+	var recs: Array[Dictionary] = []
+	for i in n:
+		recs.append(Combat.fire_record("me", 1, "side_l", "flamer", MUZZLE, MUZZLE + Vector3(0, 0, -30), 0.1 * float(i), i, spread))
+	var guard := 0
+	while guard < 3000 and (not recs.is_empty() or w.effects.any(func(e: CombatEffect) -> bool: return e is FlameChunk)):
+		while not recs.is_empty() and w.now >= float(recs[0]["t"]) - 1e-9:
+			w.fire(recs.pop_front())
+		w.advance(1.0 / 60.0)
+		guard += 1
+	d.free()
+	w.free()
+	return hits[0]
+
+
+func _jet_reach() -> void:
+	var st := MechCatalog.weapon("flamer")
+	near(float(st["range"]), 58.0, 1e-6, "flamer reach 58 m (was 45)")
+	check(float(st["range"]) < float(MechCatalog.weapon("laser")["range"]) and float(st["range"]) < float(MechCatalog.weapon("gatling")["range"]),
+		"still the shortest-range direct weapon (laser %d m, gatling %d m)" % [int(MechCatalog.weapon("laser")["range"]), int(MechCatalog.weapon("gatling")["range"])])
+	check(float(st["range"]) / float(st["speed"]) <= 1.41, "chunks reach the front no slower than before (%.2f s, was 1.41)" % (float(st["range"]) / float(st["speed"])))
+	# A 1 m dummy sphere: surface at 55 m (inside the reach) burns, at 60 m (beyond) doesn't.
+	eq(_jet_hits(Vector3(0, 0, -56), 3, 0.0), 3, "a dummy at 56 m is hit by every chunk")
+	eq(_jet_hits(Vector3(0, 0, -61), 3, 0.0), 0, "a dummy at 61 m is out of reach")
+
+
+## Tighter: a dummy offset sideways by the OLD cone's half-width at 30 m (5°: 2.62 m) is now missed by the whole jet
+## (the old cone licked it); one on the axis takes every chunk.
+func _jet_tight() -> void:
+	var st := MechCatalog.weapon("flamer")
+	var old_half := tan(deg_to_rad(5.0)) * 30.0
+	eq(_jet_hits(Vector3(old_half, 0, -30), 60, float(st["spread"])), 0, "a dummy %.2f m off the axis at 30 m (the old cone's edge) is missed" % old_half)
+	check(_jet_hits(Vector3(old_half, 0, -30), 60, 5.0) > 0, "the old 5° cone did reach it (same chunks, old spread)")
+	eq(_jet_hits(Vector3(0, 0, -30), 30, float(st["spread"])), 30, "on the axis at 30 m every chunk lands")
+	check(FlameChunk.jet_edge(st, 30.0) < old_half, "the jet's edge at 30 m (%.2f m) is inside the old cone (%.2f m)" % [FlameChunk.jet_edge(st, 30.0), old_half])
+
+
+## The drawn flame and the hit volume read the same numbers: a FlamerFx Stream fed by a held mount, sampled for 2 s. In
+## each band around 10 / 30 / 50 m, the tongues' mean half-width is the chunk's hit radius there (jet_radius), and the
+## widest tongue's outer edge sits at the jet's edge (cone + radius; tongue jitter is ±20 %, its drift 40..100 % of the
+## cone, so the widest drawn tongue may sit up to 0.3 m outside the mean edge).
+func _jet_fx_width() -> void:
+	var st := MechCatalog.weapon("flamer")
+	var w := _jet_world()
+	var m := WeaponMount.new()
+	m.setup("flamer", "side_l", "me", 1, st)
+	var dt := 1.0 / 60.0
+	var bands := {10.0: [], 30.0: [], 50.0: []}
+	var edge := {10.0: 0.0, 30.0: 0.0, 50.0: 0.0}
+	for i in int(4.0 / dt):
+		for r in m.update(dt, true, null, w.now, MUZZLE, MUZZLE + Vector3(0, 0, -30)):
+			w.fire(r)
+		w.advance(dt)
+		if i < 120:
+			continue
+		for e in w.effects:
+			if not e is FlamerFx:
+				continue
+			for n in (e as FlamerFx).stream.get_children():
+				var mi := n as MeshInstance3D
+				if mi == null or not mi.visible or mi.mesh == LowPolyFlame.jet():
+					continue
+				var dist := -mi.position.y
+				var half := FlameChunk.TONGUE_HALF * mi.basis.get_scale().x
+				for b: float in bands:
+					if absf(dist - b) <= 2.0:
+						(bands[b] as Array).append(half)
+						var c := mi.transform * Vector3(0, 0.05, 0)       # the tongue's widest ring
+						edge[b] = maxf(float(edge[b]), Vector2(c.x, c.z).length() + half)
+	for b: float in bands:
+		var arr: Array = bands[b]
+		if not check(arr.size() >= 10, "tongues sampled around %d m (%d)" % [int(b), arr.size()]):
+			continue
+		var mean := 0.0
+		for h: float in arr:
+			mean += h / float(arr.size())
+		var want := FlameChunk.jet_radius(st, b)
+		check(absf(mean - want) <= want * 0.2, "at %d m the drawn tongue half-width (%.2f m) is the hit radius (%.2f m)" % [int(b), mean, want])
+		var e_want := FlameChunk.jet_edge(st, b)
+		# The widest tongue overshoots the mean edge by its +20 % size jitter and its tumble (~0.25 m at 10 m, less further out).
+		check(float(edge[b]) >= e_want * 0.9 and float(edge[b]) <= e_want + 0.3,
+			"at %d m the drawn flame's edge (%.2f m) is the hit volume's edge (%.2f m)" % [int(b), float(edge[b]), e_want])
+		print("flamer jet at %2d m: tongue half-width %.2f (hit radius %.2f), edge %.2f (hit edge %.2f)" % [int(b), mean, want, float(edge[b]), e_want])
+	w.free()
 
 
 ## max_length: unset (INF), every tongue sits exactly where the uncapped formula puts it; set, nothing shows past the cap

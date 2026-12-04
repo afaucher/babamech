@@ -2,7 +2,7 @@ extends TestCase
 ## The combat foundation (scripts/combat/, docs/design/weapons.md): deterministic shots (same record + seed -> same
 ## spread, path and impact at any frame step, and when started late), damage + falloff, splash, knockback per mass
 ## class, friction, stagger, wall slam, the heat gauge (overheat shutdown / reboot), WeaponMount cooldown + ammo + salvo,
-## and the catalog (every weapon has every stat; sanitize_loadout enforces mounts and max_per_mech).
+## and the catalog (every weapon has every stat; sanitize_loadout enforces mounts and keeps duplicates).
 
 
 func setup() -> void:
@@ -43,10 +43,10 @@ func _catalog() -> void:
 			continue
 		for k: String in MechCatalog.WEAPON_STATS:
 			check(w.has(k), "weapon %s has %s" % [id, k])
-	eq(int(MechCatalog.weapon("railgun").get("max_per_mech", 0)), 1, "one railgun per mech")
+	check(not MechCatalog.weapon("railgun").has("max_per_mech"), "no per-mech cap on the railgun (no combining, 2026-12-03)")
 	var l := MechCatalog.sanitize_loadout("strider", {"shoulder_l": "railgun", "shoulder_r": "railgun", "side_l": "railgun"})
 	eq(str(l["shoulder_l"]), "railgun", "the first railgun stays")
-	eq(str(l["shoulder_r"]), "", "a second railgun is emptied")
+	eq(str(l["shoulder_r"]), "railgun", "two railguns survive sanitize")
 	eq(str(l["side_l"]), "", "a railgun doesn't fit a side mount")
 	var l2 := MechCatalog.sanitize_loadout("strider", {"shoulder_l": "autocannon", "side_r": "autocannon"})
 	eq(str(l2["shoulder_l"]) + str(l2["side_r"]), "autocannonautocannon", "the autocannon fits shoulder and side, twice")

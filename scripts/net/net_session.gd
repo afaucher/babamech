@@ -223,6 +223,11 @@ var link_from_settings := false
 var friendly_fire := true
 ## Host: the skill new bots get (the hangar's picker; set_bot_skill also sets every seated bot's).
 var bot_skill := BOT_SKILL
+## Host, lobby: the seed the NEXT launch will use (0 = not chosen yet), chosen while the crew is in the hangar (W3.2) so
+## each bot's mech (BotLoadout.pick(seed, slot, skill)) is known before launch: the hangar writes it into the bot's
+## entry (set_bot_fields chassis / loadout, so every machine's preview shows it) and the launch uses this seed, so the
+## same mech deploys. FrontEnd.launch_seed consumes it (a fresh one is rolled for the next mission). Plain data.
+var lobby_seed := 0
 ## An overlay invite waiting for the player's answer: {lobby, inviter} ({} = none).
 var pending_invite: Dictionary = {}
 
@@ -709,7 +714,8 @@ func seats_free() -> int:
 
 
 ## Host, crew in the lobby: seat a bot (lowest free bot slot and seat). Its name, head and accent follow its slot; its
-## chassis and loadout are picked at launch from the mission seed (BotLoadout, on every machine). Returns its pilot id,
+## chassis and loadout are picked from the mission seed (BotLoadout, on every machine at launch; the hangar previews the
+## same pick from lobby_seed and writes it into the entry). Returns its pilot id,
 ## 0 when refused (a client, offline, full, on a mission).
 func add_bot(skill: String = BOT_SKILL) -> int:
 	if not hosting or state != State.ONLINE or crew_state != "lobby" or seats_free() <= 0:
@@ -868,6 +874,7 @@ func _end(reason: String, close_now: bool = false, linger: bool = false) -> void
 	_deadline_usec = 0
 	crew_state = "lobby"
 	mission.reset()
+	lobby_seed = 0
 	if friendly_fire != _own_friendly_fire:
 		friendly_fire = _own_friendly_fire   # a client's view of the host's option ends with the session
 		crew_opts_changed.emit()

@@ -10,7 +10,7 @@ extends TestCase
 ## - its staging bay (interior + PLATE) stays clear of every tram tunnel (with its plates) and of the deck's corners and is
 ##   at least BAY_MIN_W wide (20 m clear after MARGIN); the exit bay holds four Bulwark (r 3.6) stand points
 ##   (MissionWorld.grid_layout); the ENTRY bay (R2.31, _entry) is ENTRY_BAY_W x ENTRY_BAY_DEPTH, clear of the tunnel,
-##   the other bays and the air doors, and holds the 2..4 slots of slot_layout (ENTRY_SLOTS);
+##   the other bays and the air doors, and holds the 2..4 slots of slot_layout (entry_points);
 ## - the wall's gates: one road door per spine end, a tram door in both deck-0 arc-end walls, none doubled.
 
 const SEEDS := 30
@@ -143,7 +143,7 @@ func _cargo_side(tag: String, w: Dictionary, g: Dictionary, es: Vector2, std: Ve
 ## The ENTRY bay (R2.31): plan_entry_span is ENTRY_BAY_W wide, the standard span's tram-side wall kept, 2 m inside the
 ## deck, clear of the tram tunnel and of every other gate's standard bay (+ plates), and every air door of the wall (at its
 ## sill height) stays 1 m clear of its footprint or, over its widened part, above all its plates; its depth is ENTRY_BAY_DEPTH; its slots for 2,
-## 3 and 4 mechs (slot_layout: ENTRY_SLOTS) stand inside the bay with their shells apart (_fits), at most 25 m behind the door, facing
+## 3 and 4 mechs (slot_layout: entry_points) stand inside the bay with their shells apart (_fits), at most 25 m behind the door, facing
 ## at most SLOT_TURN off straight out (test_bay_walkout finds and sweeps every way out in the real world).
 func _entry(tag: String, plan: CityPlan, w: Dictionary, g: Dictionary, sp: Vector2, trams: Array, e: Rect2, sx: float, ch: float) -> void:
 	var mid := (float(g["a"]) + float(g["b"])) * 0.5
@@ -186,7 +186,9 @@ func _entry(tag: String, plan: CityPlan, w: Dictionary, g: Dictionary, sp: Vecto
 	for n in range(2, 5):
 		var lay := MissionWorld.slot_layout(ix0, ix1, ch, ch + CityWalls.reveal(g), n, MissionWorld.ENTRY_BAY_DEPTH)
 		eq(lay.size(), n, "%s: %d entry slots" % [tag, n])
-		near(float(lay[n - 1]["depth"]), (MissionWorld.ENTRY_SLOTS[n][n - 1] as Vector2).y, 0.01, "%s: crew %d stands in ENTRY_SLOTS (not the grid fallback)" % [tag, n])
+		var want := MissionWorld.entry_points(ix0, ix1, MissionWorld.ENTRY_BAY_DEPTH, n)
+		if check(want.size() == n, "%s: crew %d has its entry points (the bay fits them)" % [tag, n]):
+			near(float(lay[n - 1]["depth"]), (want[n - 1] as Vector2).y, 0.01, "%s: crew %d stands in entry_points (not the grid fallback)" % [tag, n])
 		_fits("%s entry crew %d" % [tag, n], lay, ix0, ix1, MissionWorld.ENTRY_BAY_DEPTH, ch + CityWalls.reveal(g), true)
 		for sl: Dictionary in lay:
 			var turn := 0.0 if is_nan(float(sl["aim"])) else absf(atan2(float(sl["aim"]) - float(sl["x"]), float(sl["depth"])))

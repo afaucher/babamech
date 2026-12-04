@@ -157,7 +157,7 @@ static func evaluate(chassis_id: String, loadout: Dictionary, opts: Dictionary =
 		"cooling": cooling, "cap": cap, "net_cooling": cooling - passive - walk_heat}
 
 
-## Every legal loadout of a chassis (items fit their hardpoint, weight <= max_weight, max_per_mech): mirror-symmetric
+## Every legal loadout of a chassis (items fit their hardpoint, weight <= max_weight; no per-mech caps since 2026-12-03): mirror-symmetric
 ## pairs of hardpoints that take the same items are enumerated once (unordered).
 static func legal_loadouts(chassis_id: String, opts: Dictionary = {}) -> Array[Dictionary]:
 	var c := MechCatalog.chassis(chassis_id)
@@ -188,11 +188,6 @@ static func _enum(hps: Array, lists: Array, i: int, cur: Dictionary, out: Array[
 		# mirror pairs: the right takes an item at or after the left's (unordered pairs)
 		if mirror != "" and cur.has(mirror) and lists[i] == lists[i - 1]:
 			if (lists[i] as Array).find(w) < (lists[i] as Array).find(str(cur[mirror])):
-				continue
-		if w != "":
-			var d := MechCatalog.weapon(w)
-			var mx := int(d.get("max_per_mech", 0))
-			if mx > 0 and cur.values().count(w) >= mx:
 				continue
 		cur[id] = w
 		var wt := 0.0

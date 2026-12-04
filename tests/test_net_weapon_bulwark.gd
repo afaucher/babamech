@@ -5,7 +5,7 @@ const QUIET_SECTION := true   # TEST-ONLY QuietSectionFixture (docs/testing.md "
 ## world geometry off everywhere (shots meet hit spheres only: the city never blocks a line). Nothing new on the wire:
 ## A's rack makes fire records exactly as a Strider's, CombatNet sends them, B decides about its own mech.
 ## 1. B walks ahead until it is ~DIST m from A (in the side guns' arc, past the mortar's 30 m minimum, inside the
-##    flamer's 45 m).
+##    flamer's 58 m).
 ## 2. A fires one weapon of every class from the hardpoint under test, aimed at B's puppet (PHASES: each side gun with
 ##    every side / shoulder weapon class, the mortar from each back saddle, the belly turret's gatling and
 ##    autocannon when the catalog has it). Per phase: B received every A record with

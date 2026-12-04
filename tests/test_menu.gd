@@ -42,6 +42,7 @@ func setup() -> void:
 	await frames(1)
 	eq(str((GameSettings.load_settings()["loadout"] as Dictionary).get("side_l", "")), "flamer", "the loadout is saved")
 	check(fe.stats_label.text.contains("Weight"), "the loadout readout shows weight and heat")
+	await _two_railguns(fe)
 	await _back_equipment(fe)
 	fe.btn_leave.pressed.emit()
 	await frames(1)
@@ -59,6 +60,7 @@ func setup() -> void:
 	eq(str(Session.local_entry().get("head", "")), "dog", "the roster carries this pilot's head")
 	eq(fe.crew_list.get_child_count(), 3, "the crew list shows the pilot, the open seats and the host's bot row (Add bot)")
 	check(fe.btn_add_bot != null, "the host gets Add bot (docs/design/hangar-bots.md)")
+	await _bot_preview(fe)
 	check(fe.btn_launch != null and not fe.btn_launch.disabled, "the host can launch")
 	fe.btn_leave.pressed.emit()
 	await frames(3)
@@ -106,6 +108,66 @@ func _clamps_clear(stage: MechStage) -> void:
 				check(widest <= CLOSE_MAX, "bay %s legs, closed: every clamp closes onto its mech (farthest %.3f m)" % [legs, widest])
 			print("clamp clearance %s %s: closest mesh %.3f m, farthest pad %.3f m" % [legs, phase, worst, widest])
 	bay.set_clamps(1.0)
+
+
+## W3.3: two of the same weapon (two railguns on the Strider's shoulders) stay fitted after the picker change: nothing in
+## the hangar empties or greys a second one.
+func _two_railguns(fe: FrontEnd) -> void:
+	for hp: String in ["shoulder_l", "shoulder_r"]:
+		var pick: OptionButton = fe.weapon_picks[hp]
+		var at := -1
+		for i in pick.item_count:
+			if pick.get_item_text(i).begins_with(str(MechCatalog.weapon("railgun")["name"])):
+				at = i
+		if not check(at > 0, "the %s slot offers the railgun" % hp):
+			return
+		pick.select(at)
+		pick.item_selected.emit(at)
+		await frames(1)
+	var l: Dictionary = GameSettings.load_settings()["loadout"]
+	eq([str(l.get("shoulder_l", "")), str(l.get("shoulder_r", ""))], ["railgun", "railgun"], "two railguns stay fitted (saved)")
+	eq([str(fe._loadout().get("shoulder_l", "")), str(fe._loadout().get("shoulder_r", ""))], ["railgun", "railgun"],
+		"two railguns stay fitted (the hangar's loadout)")
+	fe.show_screen("hangar")
+	await frames(1)
+	for hp: String in ["shoulder_l", "shoulder_r"]:
+		var pick: OptionButton = fe.weapon_picks[hp]
+		check(pick.get_item_text(pick.selected).begins_with(str(MechCatalog.weapon("railgun")["name"])), "%s still shows the railgun" % hp)
+		for i in pick.item_count:
+			check(not pick.is_item_disabled(i), "%s: no greyed-out choice (%s)" % [hp, pick.get_item_text(i)])
+
+
+## W3.2: a seated bot's hangar preview is the mech that deploys: the host picks the next mission's seed in the lobby
+## (Session.lobby_seed) and writes BotLoadout.pick(seed, slot, skill) into the bot's entry; the bay shows that chassis
+## and loadout, the crew line names the chassis, a skill change re-picks, and the launch uses that seed.
+func _bot_preview(fe: FrontEnd) -> void:
+	var id := Session.add_bot("average")
+	await frames(2)
+	if not check(id < 0, "a bot is seated"):
+		return
+	check(Session.lobby_seed > 0, "the hangar chose the next mission's seed (%d)" % Session.lobby_seed)
+	var pick := BotLoadout.pick(Session.lobby_seed, -id, "average")
+	var e: Dictionary = Session.bots[id]
+	eq(str(e["chassis"]), str(pick["chassis"]), "the bot's entry carries the chassis that deploys")
+	eq(e["loadout"], pick["loadout"], "the bot's entry carries the loadout that deploys")
+	var shown: Array = fe.stage.models.map(func(m: MechModel) -> String: return m.chassis_id)
+	check(shown.has(str(pick["chassis"])), "the bay shows the bot's chassis (%s in %s)" % [pick["chassis"], shown])
+	var line := ""
+	for c in fe.crew_list.get_children():
+		for l: Node in [c] + c.find_children("*", "Label", true, false):
+			if l is Label and (l as Label).text.contains(str(e["name"])):
+				line = (l as Label).text
+	check(line.contains(str(MechCatalog.chassis(str(pick["chassis"]))["name"])), "the crew line names the chassis (%s)" % line)
+	Session.set_bot_skill("brawler")
+	await frames(2)
+	var close := BotLoadout.pick(Session.lobby_seed, -id, "brawler")
+	eq(Session.bots[id]["loadout"], close["loadout"], "a skill change re-picks (brawler kits)")
+	var seed_ := Session.lobby_seed
+	eq(FrontEnd.launch_seed(PackedStringArray()), seed_, "the launch uses the seed the preview was picked from")
+	eq(Session.lobby_seed, 0, "and the next hangar rolls a fresh one")
+	Session.remove_bot(id)
+	Session.set_bot_skill("average")
+	await frames(2)
 
 
 ## Back-mount equipment in the hangar (docs/design/back-equipment.md): the back slot offers the mortar AND every

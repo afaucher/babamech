@@ -7,7 +7,8 @@ extends Node3D
 ##
 ## One CityLightRig lights the stack. Deck k's meshes are on render layer bit k + 1 (layer 1 stays for mechs and the
 ## rest); every deck's fill lights light only its own layer, and the daylight lights and shadows only the ACTIVE deck,
-## so decks never light or shadow each other. The active deck is local presentation: each machine uses the deck its
+## so decks never light or shadow each other; geometry on the ALWAYS layers (mechs, enemies) standing on a deck above the
+## active one casts no shadow either (gate_casters, W2.3). The active deck is local presentation: each machine uses the deck its
 ## camera (or its mech, follow()) is on. Gameplay state lives in the decks' plans and props, not here.
 ##
 ## QUALITY (CityQuality, local presentation only): set_quality(q) hides decks away from the active one (LOW: the active
@@ -261,8 +262,10 @@ func _chunk() -> String:
 			return "rig"
 		Stage.ENTRY:
 			_entry_slide = entry_slide()
-			set_active_deck(active_deck)
 			_stage = Stage.DONE
+			if is_inside_tree():
+				_watch_casters()
+			set_active_deck(active_deck)
 			return "entry"
 	return ""
 
@@ -493,8 +496,8 @@ func spawn_in_bay() -> bool:
 
 ## The entry bay's n (1..4) crew slots, in seat order, facing out through the door into the map: MissionWorld.bay_slots
 ## (ENTRY_ID, n, true) (MissionWorld.slot_layout, R2.31: a lone mech on the door's centre line in the front row; 2..4
-## along the bay's back and free-side walls (ENTRY_SLOTS), so each can steer out past idle Bulwarks in every other
-## slot), 0.3 m above the floor. [] without an entry bay.
+## along the bay's back wall (crew 2 / 3: and its free-side wall; MissionWorld.entry_points), so each can steer out past
+## idle widest shells in every other slot), 0.3 m above the floor. [] without an entry bay.
 func entry_bay_slots(n: int) -> Array[Transform3D]:
 	if not spawn_in_bay():
 		var none: Array[Transform3D] = []
@@ -508,6 +511,7 @@ func set_active_deck(k: int) -> void:
 	if rig != null:
 		rig.light_layers(CityLightRig.ALWAYS | deck_layer(active_deck))
 	apply_quality()
+	gate_casters(true)
 
 
 ## Keep the active deck on whichever deck `node` stands on (null stops).
@@ -517,17 +521,136 @@ func follow(node: Node3D) -> void:
 
 
 func _process(delta: float) -> void:
-	if _follow == null or decks.is_empty() or not build_done():
+	if decks.is_empty() or not build_done():
 		return
-	if not is_instance_valid(_follow):
+	if _follow != null and not is_instance_valid(_follow):
 		_follow = null
+	if _follow != null:
+		_follow_in -= delta
+		if _follow_in <= 0.0:
+			_follow_in = FOLLOW_EVERY
+			var k := deck_at(_follow.global_position)
+			if k != active_deck:
+				set_active_deck(k)
+	gate_casters(false)
+
+
+# --- Shadows from other decks (playtest W2.3) -------------------------------------------------------------------------
+#
+# The daylight stands for the ceiling strips but sits ABOVE the ceiling, so no deck's slab can occlude it (a casting
+# ceiling would shade its whole deck). Deck meshes never leak: the rig's shadow_caster_mask takes only the active deck's
+# layer. But everything on the ALWAYS layers (mechs, enemies, wrecks, their weapons: layer 1; the pilot head: layer 20)
+# is a caster on every deck, so an enemy or a crewmate standing on the deck ABOVE threw its shadow down through the slab
+# onto the active deck: across its ceiling girders, and further on, its floor. Every GeometryInstance3D outside the stack
+# on an ALWAYS layer is watched (SceneTree.node_added); while its origin is on a deck above the active one (deck_at's
+# rule) it casts no shadow, and gets its own cast_shadow setting back as soon as it is not. Local presentation only: it
+# touches cast_shadow, never layers (changing an in-tree geometry's layers leaves stale light pairings on Forward+,
+# tests/test_render_unpair.gd), nothing synced, nothing on the active deck or below it.
+
+const CASTER_SLICE := 48          ## watched geometries re-checked per frame (a full pass takes casters / 48 frames)
+const CASTER_OFF := &"deck_shadow_off"   ## meta on a geometry this stack switched off: its own cast_shadow, to restore
+
+var gate_casters_on := true       ## false: every watched geometry casts as it was made (the look before W2.3; tests)
+var _casters: Array[int] = []     ## instance ids of the watched geometries (outside the stack)
+var _caster_ids := {}             ## the same ids as a set
+var _caster_at := 0               ## next index of the round-robin check
+
+
+func _enter_tree() -> void:
+	if build_done():
+		_watch_casters()
+
+
+## Start watching (once the build is done, and on re-entering the tree): every geometry already outside the stack (a walk
+## that skips every stack: their meshes are deck meshes), then each one added (SceneTree.node_added).
+func _watch_casters() -> void:
+	var t := get_tree()
+	if t == null or t.node_added.is_connected(_on_node_added):
 		return
-	_follow_in -= delta
-	if _follow_in <= 0.0:
-		_follow_in = FOLLOW_EVERY
-		var k := deck_at(_follow.global_position)
-		if k != active_deck:
-			set_active_deck(k)
+	t.node_added.connect(_on_node_added)
+	_scan_casters(t.root)
+
+
+func _scan_casters(n: Node) -> void:
+	for c in n.get_children():
+		if c.is_in_group("city_stack"):
+			continue
+		_on_node_added(c)
+		_scan_casters(c)
+
+
+func _exit_tree() -> void:
+	var t := get_tree()
+	if t != null and t.node_added.is_connected(_on_node_added):
+		t.node_added.disconnect(_on_node_added)
+	for id: int in _casters:
+		var g := instance_from_id(id) as GeometryInstance3D
+		if g != null and g.has_meta(CASTER_OFF):
+			_restore_caster(g)
+	_casters.clear()
+	_caster_ids.clear()
+
+
+func _on_node_added(n: Node) -> void:
+	# Layers are set before a mesh enters the tree (the project's rule), so deck meshes (any stack's) are skipped here.
+	if n is GeometryInstance3D and ((n as GeometryInstance3D).layers & CityLightRig.ALWAYS) != 0 and not is_ancestor_of(n):
+		var id := n.get_instance_id()
+		if not _caster_ids.has(id):
+			_caster_ids[id] = true
+			_casters.append(id)
+
+
+## Re-check CASTER_SLICE watched geometries (all of them when `all`): a geometry whose origin is on a deck above the
+## active one stops casting; one that is not gets its own setting back. set_active_deck runs a full pass.
+func gate_casters(all: bool) -> void:
+	if _casters.is_empty() or decks.is_empty() or not build_done():
+		return
+	var rotated := is_inside_tree() and global_transform.basis != Basis.IDENTITY
+	var axis := ring().axis_point()
+	# deck_at(p) < active_deck  <=>  p's distance from the axis is at most this (deck_at's rule for deck active - 1).
+	var limit := section.radius_of(active_deck - 1) + FOOT_SLACK if active_deck > 0 and gate_casters_on else -1.0
+	var n := _casters.size() if all else mini(CASTER_SLICE, _casters.size())
+	for i in n:
+		if _casters.is_empty():
+			return
+		if _caster_at >= _casters.size():
+			_caster_at = 0
+		var id := _casters[_caster_at]
+		var g := instance_from_id(id) as GeometryInstance3D
+		if g == null or not g.is_inside_tree() or (g.layers & CityLightRig.ALWAYS) == 0:
+			# Freed, out of the tree (node_added brings it back) or on a deck layer (the rig's masks handle it).
+			if g != null and g.has_meta(CASTER_OFF):
+				_restore_caster(g)
+			_casters.remove_at(_caster_at)
+			_caster_ids.erase(id)
+			continue
+		_caster_at += 1
+		var above := false
+		if limit >= 0.0:
+			var p := g.global_position
+			above = deck_at(p) < active_deck if rotated else Vector2(p.y - axis.y, p.z - axis.z).length() <= limit
+		var off := g.has_meta(CASTER_OFF)
+		if above and not off:
+			if g.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+				g.set_meta(CASTER_OFF, g.cast_shadow)
+				g.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		elif off and not above:
+			_restore_caster(g)
+
+
+## Geometries this stack has switched off now (for tests).
+func casters_off() -> int:
+	var n := 0
+	for id: int in _casters:
+		var g := instance_from_id(id) as GeometryInstance3D
+		if g != null and g.has_meta(CASTER_OFF):
+			n += 1
+	return n
+
+
+static func _restore_caster(g: GeometryInstance3D) -> void:
+	g.cast_shadow = g.get_meta(CASTER_OFF) as GeometryInstance3D.ShadowCastingSetting
+	g.remove_meta(CASTER_OFF)
 
 
 # --- Quality (CityQuality: local presentation only) -----------------------------------------------------------------
