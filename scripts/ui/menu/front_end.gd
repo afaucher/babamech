@@ -450,7 +450,7 @@ func _build_hangar() -> void:
 		cols = _columns()
 		_into = cols[0]
 	var compact := not cols.is_empty() and panel_width() < WIDE_PANEL - 1.0   # 1280x720: tighter, to fit 720 px
-	_crew_font = 16 if compact else FONT
+	_crew_font = NOTE_FONT if compact else FONT   # 15: the longest bot line fits one line at 1280x720
 	_section_gap = 4 if not cols.is_empty() else 10
 	_title("Hangar", 32 if compact else 40)
 	if cols.is_empty():
@@ -1137,6 +1137,13 @@ func _update_stats() -> void:
 		st["passive_heat"], st["cooling"], st["net_cooling"], st["peak_heat"], st["heat_cap"]]
 
 
+## A bot's crew line: seat, name, skill and the chassis it deploys (W3.2). One line: every bot name, skill and chassis
+## fits at the compact hangar's crew font (test_layout checks every combination).
+static func bot_line(e: Dictionary) -> String:
+	return "%d  %s  bot, %s, %s" % [int(e.get("seat", 0)), str(e.get("name", "")), str(e.get("skill", NetSession.BOT_SKILL)),
+		str(MechCatalog.chassis(str(e.get("chassis", NetSession.DEFAULT_CHASSIS)))["name"])]
+
+
 func _fill_crew() -> void:
 	for c in crew_list.get_children():
 		crew_list.remove_child(c)
@@ -1150,17 +1157,21 @@ func _fill_crew() -> void:
 		var l := Label.new()
 		var bot := bool(e.get("bot", false))
 		if bot:   # its mech is picked at launch from the mission seed (BotLoadout)
-			l.text = "%d  %s   bot, %s, %s" % [int(e["seat"]), str(e["name"]), str(e.get("skill", NetSession.BOT_SKILL)),
-				str(MechCatalog.chassis(str(e.get("chassis", NetSession.DEFAULT_CHASSIS)))["name"])]   # the mech it deploys (W3.2)
-			l.tooltip_text = "%s head. Its mech and loadout for the next mission (shown in the bay)." % MechCatalog.head_name(str(e["head"]))
+			l.text = bot_line(e)   # the mech it deploys (W3.2)
+			l.tooltip_text = "%s  (%s head). Its mech and loadout for the next mission (shown in the bay)." % [l.text, MechCatalog.head_name(str(e["head"]))]
 			l.mouse_filter = Control.MOUSE_FILTER_PASS
 		else:
 			l.text = "%d  %s   %s head, %s%s" % [int(e["seat"]), str(e["name"]), MechCatalog.head_name(str(e["head"])),
 				str(MechCatalog.chassis(str(e["chassis"]))["name"]), "   (you)" if bool(e.get("you", false)) else ""]
 		l.add_theme_font_size_override("font_size", _crew_font)
-		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		if bot:   # one line whatever the pick (the panel's height can't depend on the seed): sized for the worst case, clipped beyond it
+			l.clip_text = true
+			l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		else:   # a player's own (chosen) name may wrap
+			l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		if bot and host_lobby:
 			var row := HBoxContainer.new()
+			row.add_theme_constant_override("separation", 6)
 			l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			row.add_child(l)
 			var id := int(e["peer"])
@@ -1168,7 +1179,7 @@ func _fill_crew() -> void:
 			rm.name = "RemoveBot%d" % -id
 			rm.text = "X"   # compact (the crew line keeps its width: name, skill, chassis on one line)
 			rm.tooltip_text = "Remove this bot from the crew."
-			rm.custom_minimum_size = Vector2(40, 0)
+			rm.custom_minimum_size = Vector2(32, 0)
 			rm.add_theme_font_size_override("font_size", 16)
 			rm.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 			rm.pressed.connect(func() -> void:

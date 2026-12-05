@@ -629,6 +629,7 @@ func _menu_fit(sz: Vector2i) -> void:
 		_no_scroll(fe, sz, "%s %s" % [tag, s])
 	check(Session.host_enet(test_port(24712)), tag + ": hosts a crew")
 	await frames(2)
+	Session.lobby_seed = 7   # pinned: the bots' picks (and so their crew lines) are the same every run; _bot_lines checks every pick
 	Session.add_bot("average")
 	Session.add_bot("veteran")
 	Session.add_bot("brawler")   # a full crew of four: the longest crew list
@@ -639,6 +640,7 @@ func _menu_fit(sz: Vector2i) -> void:
 		await _screen_fits(fe, "%s hangar crew %s" % [tag, ch])
 		_no_scroll(fe, sz, "%s hangar crew of 4, %s" % [tag, ch])
 		await _picker_specs(fe, "%s pickers %s" % [tag, ch])
+		_bot_lines(fe, "%s bot lines %s" % [tag, ch])
 		lc.on_screen(fe.btn_add_bot, tag + " Add bot")
 		for id: int in fe.bot_remove:
 			await _reachable(fe.bot_remove[id], "%s Remove bot %d" % [tag, id])
@@ -713,6 +715,25 @@ func _picker_specs(fe: FrontEnd, tag: String) -> void:
 		check(fe.spec_card == null or not fe.spec_card.visible, "%s %s: closing the list hides the card" % [tag, hp])
 		(fe.panel_box.get_parent() as ScrollContainer).scroll_vertical = 0
 		await frames(1)
+
+
+## Every bot crew line any pick can produce (every bot name x skill x chassis, seat 4) fits its one-line label as laid
+## out now: the panel's height never depends on the lobby seed (a wrapped line once made 1280x720 scroll 1 run in 2).
+func _bot_lines(fe: FrontEnd, tag: String) -> void:
+	var bad: Array = []
+	for id: int in fe.bot_remove:
+		var l := (fe.bot_remove[id] as Control).get_parent().get_child(0) as Label
+		var font := l.get_theme_font("font")
+		var fs := l.get_theme_font_size("font_size")
+		for n: String in NetSession.BOT_NAMES:
+			for sk: String in NetSession.BOT_SKILLS:
+				for c: String in MechCatalog.CHASSIS_ORDER:
+					var s := FrontEnd.bot_line({"seat": 4, "name": n, "skill": sk, "chassis": c})
+					var w := font.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+					if w > l.size.x + 0.5:
+						bad.append("'%s' %.0f > %.0f" % [s, w, l.size.x])
+		break   # every bot row has the same width
+	check(bad.is_empty(), "%s: every possible bot line fits one line %s" % [tag, bad.slice(0, 4)])
 
 
 ## The spec card names this picker item ("Side Laser  (4t)" -> "Side Laser"; "(empty)" -> "Empty slot").
@@ -942,6 +963,7 @@ func _hangar_bots(fe: FrontEnd, tag: String) -> void:
 	if not check(Session.host_enet(test_port(24711)), tag + ": hosts a crew for the bot controls"):
 		return
 	await frames(2)
+	Session.lobby_seed = 7   # pinned (deterministic bot picks)
 	var id := Session.add_bot("average")
 	check(id < 0, tag + ": the host seats a bot (%d)" % id)
 	fe.show_screen("hangar")
